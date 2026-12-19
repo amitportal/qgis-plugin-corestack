@@ -1,4 +1,4 @@
-"""QGIS Ctrl+K Universal Locator Filter ('cs') for 9-script Indic STAC search & location codes."""
+"""QGIS Ctrl+K Universal Locator Filter ('cs') for CoRE Stack Explorer."""
 
 from __future__ import annotations
 
@@ -8,17 +8,17 @@ from .core import resolve_location_code, search_stac_index
 
 
 class CoreStackLocatorFilter(QgsLocatorFilter):
-    """Searches CoRE Stack STAC blocks, Pan-India collections, 80+ layers, DIGIPIN, OLC & CS-* in Ctrl+K."""
+    """Quick-jump filter for CoRE Stack blocks, Pan-India themes, layers, and coordinates/codes."""
 
     def __init__(self, plugin, parent=None):
         super().__init__(parent)
         self._plugin = plugin
 
     def name(self) -> str:
-        return "corestack_stac_locator"
+        return "corestack_explorer_locator"
 
     def displayName(self) -> str:
-        return "CoRE Stack STAC & Gazetteer"
+        return "CoRE Stack Explorer"
 
     def prefix(self) -> str:
         return "cs"
@@ -31,27 +31,21 @@ class CoreStackLocatorFilter(QgsLocatorFilter):
         if not query or self._plugin is None:
             return
 
-        # 1. Offline location code / CS-* handle / coordinate check
         ref_center = self._plugin.canvas_wgs84_center()
         code_hit = resolve_location_code(query, ref_lon_lat=ref_center)
         if code_hit is not None:
             res = QgsLocatorResult()
             res.filter = self
-            res.displayString = f"{code_hit.label} ({code_hit.cs_handle})"
-            res.description = (
-                f"OLC {code_hit.olc} | DIGIPIN {code_hit.digipin or 'N/A'} | "
-                f"Lat {code_hit.lat:.5f}, Lon {code_hit.lon:.5f}"
-            )
+            res.displayString = f"Inspect {code_hit.label}"
+            res.description = f"Lat {code_hit.lat:.5f}, Lon {code_hit.lon:.5f} · {code_hit.cs_handle}"
             res.userData = {
                 "kind": "code",
                 "lat": code_hit.lat,
                 "lon": code_hit.lon,
                 "bbox": list(code_hit.bbox),
-                "label": code_hit.label,
             }
             self.resultFetched.emit(res)
 
-        # 2. 9-script Indic fuzzy search over bundled/refreshed STAC index + 80+ layer metadata
         view_bbox = self._plugin.canvas_wgs84_bbox()
         hits = search_stac_index(
             query,
@@ -66,9 +60,9 @@ class CoreStackLocatorFilter(QgsLocatorFilter):
                 break
             res = QgsLocatorResult()
             res.filter = self
-            badge = " [IN VIEW]" if hit.in_view else ""
+            badge = " [In View]" if hit.in_view else ""
             res.displayString = f"{hit.title}{badge}"
-            res.description = hit.subtitle
+            res.description = hit.subtitle.replace("STAC ", "")
             res.userData = {
                 "kind": hit.kind,
                 "bbox": list(hit.bbox) if hit.bbox else None,
@@ -91,6 +85,6 @@ class CoreStackLocatorFilter(QgsLocatorFilter):
         elif kind == "pan_india" and data.get("payload"):
             self._plugin.select_pan_india_in_dock(data["payload"])
         elif kind == "code" and data.get("lat") is not None and data.get("lon") is not None:
-            self._plugin.inspect_coordinate_dossier(float(data["lat"]), float(data["lon"]))
+            self._plugin.inspect_point_on_canvas(float(data["lat"]), float(data["lon"]))
         elif kind == "layer" and data.get("payload"):
             self._plugin.filter_layer_in_dock(data["payload"].get("display_name", ""))

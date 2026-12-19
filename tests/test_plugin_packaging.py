@@ -1,4 +1,4 @@
-"""Mock PyQGIS lifecycle tests (classFactory, Dock, Locator, MapTool, 5 Processing algorithms, styling) + zip validator."""
+"""Mock PyQGIS tests: zip compliance, CoRE Stack Explorer lifecycle, live Inspector, QGIS integrations & 9 Processing algorithms."""
 
 from __future__ import annotations
 
@@ -76,12 +76,23 @@ def _install_fake_qgis():
         Int = "Int"
         Double = "Double"
 
+    class QDate:
+        def __init__(self, y, m, d):
+            self.y, self.m, self.d = y, m, d
+
+    class QTime:
+        def __init__(self, h, m, s):
+            self.h, self.m, self.s = h, m, s
+
+    class QDateTime:
+        def __init__(self, date, time):
+            self.date, self.time = date, time
+
     class QThread:
         def __init__(self, parent=None):
             self.parent = parent
 
         def start(self):
-            # Execute synchronously in unit tests
             self.run()
 
         def run(self):
@@ -93,6 +104,9 @@ def _install_fake_qgis():
 
     qtcore_mod.Qt = Qt
     qtcore_mod.QVariant = QVariant
+    qtcore_mod.QDate = QDate
+    qtcore_mod.QTime = QTime
+    qtcore_mod.QDateTime = QDateTime
     qtcore_mod.QThread = QThread
     qtcore_mod.QUrl = QUrl
     qtcore_mod.pyqtSignal = lambda *args, **kwargs: _SignalDescriptor()
@@ -107,6 +121,17 @@ def _install_fake_qgis():
 
         def setAlpha(self, _a):
             pass
+
+        def name(self):
+            if self.args and isinstance(self.args[0], str):
+                return self.args[0]
+            return "#4ee323"
+
+    class QFont:
+        Bold = 75
+
+        def __init__(self, family="Sans Serif", size=10, weight=50):
+            self.family, self.size, self.weight = family, size, weight
 
     class QPixmap:
         def __init__(self, _p=""):
@@ -125,6 +150,7 @@ def _install_fake_qgis():
 
     qtgui_mod.QIcon = QIcon
     qtgui_mod.QColor = QColor
+    qtgui_mod.QFont = QFont
     qtgui_mod.QPixmap = QPixmap
     qtgui_mod.QDesktopServices = QDesktopServices
 
@@ -132,6 +158,7 @@ def _install_fake_qgis():
         def __init__(self, *args, **kwargs):
             self._visible = False
             self._text = ""
+            self._html = ""
             self._checked = False
             self._enabled = True
             self._items = []
@@ -158,6 +185,9 @@ def _install_fake_qgis():
         def setWidget(self, w):
             self._child = w
 
+        def setWidgetResizable(self, _v):
+            pass
+
         def setPlaceholderText(self, _t):
             pass
 
@@ -182,14 +212,35 @@ def _install_fake_qgis():
         def setMaximumHeight(self, _h):
             pass
 
+        def setMinimumWidth(self, _w):
+            pass
+
+        def setMaximumWidth(self, _w):
+            pass
+
+        def setFixedWidth(self, _w):
+            pass
+
+        def setFixedHeight(self, _h):
+            pass
+
         def setHtml(self, h):
             self._html = h
+
+        def toHtml(self):
+            return self._html
 
         def setText(self, t):
             self._text = str(t)
 
         def text(self):
             return self._text
+
+        def setStyleSheet(self, _s):
+            pass
+
+        def setToolTip(self, _t):
+            pass
 
         def setWordWrap(self, _v):
             pass
@@ -228,6 +279,12 @@ def _install_fake_qgis():
                 return None
             val = self._items[self._idx]
             return val[1] if isinstance(val, tuple) else val.data(Qt.UserRole)
+
+        def currentText(self):
+            if not self._items:
+                return ""
+            val = self._items[self._idx]
+            return str(val[0]) if isinstance(val, tuple) else val.text()
 
         def setCurrentIndex(self, idx):
             self._idx = idx
@@ -303,6 +360,10 @@ def _install_fake_qgis():
         def warning(*args, **kwargs):
             pass
 
+        @staticmethod
+        def information(*args, **kwargs):
+            pass
+
     class QApplication:
         @staticmethod
         def clipboard():
@@ -327,6 +388,7 @@ def _install_fake_qgis():
         "QListWidgetItem",
         "QProgressBar",
         "QPushButton",
+        "QScrollArea",
         "QTabWidget",
         "QTextBrowser",
         "QVBoxLayout",
@@ -338,7 +400,7 @@ def _install_fake_qgis():
     qtwidgets_mod.QApplication = QApplication
     qtwidgets_mod.QFileDialog = QFileDialog
 
-    # qgis.core
+    # --- qgis.core ---
     class QgsCoordinateReferenceSystem:
         def __init__(self, authid="EPSG:4326"):
             self._authid = authid
@@ -360,8 +422,9 @@ def _install_fake_qgis():
             return self._y
 
     class QgsRectangle:
-        def __init__(self, x1, y1, x2, y2):
-            self._x1, self._y1, self._x2, self._y2 = float(x1), float(y1), float(x2), float(y2)
+        def __init__(self, x1=0.0, y1=0.0, x2=0.0, y2=0.0):
+            self._x1, self._y1 = min(float(x1), float(x2)), min(float(y1), float(y2))
+            self._x2, self._y2 = max(float(x1), float(x2)), max(float(y1), float(y2))
 
         def xMinimum(self):
             return self._x1
@@ -375,6 +438,23 @@ def _install_fake_qgis():
         def yMaximum(self):
             return self._y2
 
+        def width(self):
+            return self._x2 - self._x1
+
+        def height(self):
+            return self._y2 - self._y1
+
+        def isEmpty(self):
+            return self.width() <= 0 and self.height() <= 0
+
+        def scale(self, factor):
+            cx = (self._x1 + self._x2) / 2.0
+            cy = (self._y1 + self._y2) / 2.0
+            hw = self.width() * factor / 2.0
+            hh = self.height() * factor / 2.0
+            self._x1, self._x2 = cx - hw, cx + hw
+            self._y1, self._y2 = cy - hh, cy + hh
+
     class QgsCoordinateTransform:
         def __init__(self, src, dst, ctx):
             pass
@@ -385,22 +465,88 @@ def _install_fake_qgis():
         def transformBoundingBox(self, rect):
             return rect
 
+    class QgsDateTimeRange:
+        def __init__(self, begin, end):
+            self.begin, self.end = begin, end
+
     class QgsGeometry:
         def __init__(self, kind="empty", data=None):
-            self.kind = kind
-            self.data = data
+            if isinstance(kind, QgsGeometry):
+                self.kind = kind.kind
+                self.data = kind.data
+            else:
+                self.kind = kind
+                self.data = data
 
         def isEmpty(self):
             return self.kind == "empty"
 
+        def transform(self, _xform):
+            return 0
+
         def pointOnSurface(self):
-            return self
+            return QgsGeometry.fromPointXY(self.asPoint())
 
         def centroid(self):
-            return self
+            return QgsGeometry.fromPointXY(self.asPoint())
+
+        def _all_pts(self):
+            if self.kind == "point" and isinstance(self.data, QgsPointXY):
+                return [self.data]
+            if self.kind == "polygon" and self.data:
+                return [pt for ring in self.data for pt in ring]
+            if self.kind == "multipolygon" and self.data:
+                return [pt for poly in self.data for ring in poly for pt in ring]
+            if self.kind == "line" and self.data:
+                return list(self.data)
+            return []
+
+        def boundingBox(self):
+            pts = self._all_pts()
+            if not pts:
+                return QgsRectangle()
+            xs = [p.x() for p in pts]
+            ys = [p.y() for p in pts]
+            return QgsRectangle(min(xs), min(ys), max(xs), max(ys))
 
         def asPoint(self):
-            return self.data if isinstance(self.data, QgsPointXY) else QgsPointXY(87.13, 24.14)
+            if self.kind == "point" and isinstance(self.data, QgsPointXY):
+                return self.data
+            bb = self.boundingBox()
+            return QgsPointXY((bb.xMinimum() + bb.xMaximum()) / 2.0, (bb.yMinimum() + bb.yMaximum()) / 2.0)
+
+        def asPolygon(self):
+            return self.data if self.kind == "polygon" else []
+
+        def asJson(self):
+            if self.kind == "polygon" and self.data:
+                return json.dumps(
+                    {
+                        "type": "Polygon",
+                        "coordinates": [[[p.x(), p.y()] for p in ring] for ring in self.data],
+                    }
+                )
+            if self.kind == "point" and isinstance(self.data, QgsPointXY):
+                return json.dumps({"type": "Point", "coordinates": [self.data.x(), self.data.y()]})
+            return ""
+
+        def contains(self, other):
+            pt = other.asPoint()
+            bb = self.boundingBox()
+            return (
+                bb.xMinimum() <= pt.x() <= bb.xMaximum()
+                and bb.yMinimum() <= pt.y() <= bb.yMaximum()
+            )
+
+        def intersects(self, other):
+            a = self.boundingBox()
+            b = other.boundingBox()
+            return not (
+                a.xMaximum() < b.xMinimum()
+                or b.xMaximum() < a.xMinimum()
+                or a.yMaximum() < b.yMinimum()
+                or b.yMaximum() < a.yMinimum()
+            )
 
         @staticmethod
         def fromPointXY(pt):
@@ -417,6 +563,36 @@ def _install_fake_qgis():
         @staticmethod
         def fromPolylineXY(pts):
             return QgsGeometry("line", pts)
+
+        @staticmethod
+        def fromRect(rect):
+            ring = [
+                QgsPointXY(rect.xMinimum(), rect.yMinimum()),
+                QgsPointXY(rect.xMaximum(), rect.yMinimum()),
+                QgsPointXY(rect.xMaximum(), rect.yMaximum()),
+                QgsPointXY(rect.xMinimum(), rect.yMaximum()),
+                QgsPointXY(rect.xMinimum(), rect.yMinimum()),
+            ]
+            return QgsGeometry("polygon", [ring])
+
+        @staticmethod
+        def unaryUnion(geoms):
+            if not geoms:
+                return QgsGeometry()
+            xs, ys = [], []
+            for g in geoms:
+                bb = g.boundingBox()
+                xs.extend([bb.xMinimum(), bb.xMaximum()])
+                ys.extend([bb.yMinimum(), bb.yMaximum()])
+            return QgsGeometry.fromRect(QgsRectangle(min(xs), min(ys), max(xs), max(ys)))
+
+    class QgsFeatureRequest:
+        def __init__(self):
+            self.rect = None
+
+        def setFilterRect(self, rect):
+            self.rect = rect
+            return self
 
     class QgsField:
         def __init__(self, name, qtype):
@@ -449,10 +625,17 @@ def _install_fake_qgis():
             return iter(self._fields)
 
     class QgsFeature:
+        _next_id = 1
+
         def __init__(self, fields=None):
+            self._id = QgsFeature._next_id
+            QgsFeature._next_id += 1
             self._fields = fields or QgsFields()
             self._attrs = []
             self._geom = QgsGeometry()
+
+        def id(self):
+            return self._id
 
         def setGeometry(self, g):
             self._geom = g
@@ -485,6 +668,63 @@ def _install_fake_qgis():
         def setIdentifier(self, i):
             self.identifier = i
 
+    class _TemporalProps:
+        def __init__(self):
+            self.active = False
+            self.range = None
+
+        def setIsActive(self, v):
+            self.active = bool(v)
+
+        def setFixedTemporalRange(self, r):
+            self.range = r
+
+    class _RasterBlock:
+        def __init__(self, val_fn, rect, cols, rows):
+            self._val_fn = val_fn
+            self._rect = rect
+            self._cols = cols
+            self._rows = rows
+
+        def isValid(self):
+            return True
+
+        def isNoData(self, r, c):
+            return self.value(r, c) is None
+
+        def value(self, r, c):
+            dx = self._rect.width() / float(max(1, self._cols))
+            dy = self._rect.height() / float(max(1, self._rows))
+            x = self._rect.xMinimum() + (c + 0.5) * dx
+            y = self._rect.yMaximum() - (r + 0.5) * dy
+            return self._val_fn(x, y)
+
+    class _MockRasterProvider:
+        def __init__(self, sample_fn=None):
+            self._sample_fn = sample_fn
+
+        def sample(self, pt, _band=1):
+            if self._sample_fn is None:
+                return (None, False)
+            val = self._sample_fn(pt.x(), pt.y())
+            return (val, val is not None)
+
+        def block(self, _band, rect, cols, rows):
+            if self._sample_fn is None:
+                return None
+            return _RasterBlock(self._sample_fn, rect, cols, rows)
+
+    class _MockVectorProvider:
+        def __init__(self, layer):
+            self._layer = layer
+
+        def addAttributes(self, fields):
+            for f in fields:
+                self._layer._fields.append(f)
+
+        def addFeatures(self, feats):
+            self._layer._features.extend(feats)
+
     class _BaseLayer:
         _c = 0
 
@@ -492,17 +732,39 @@ def _install_fake_qgis():
             _BaseLayer._c += 1
             self._id = f"lyr_{_BaseLayer._c}"
             self.uri = uri
-            self.name = name
-            self.provider = provider
+            self._name = name
+            self._provider_type = provider
             self.aliases = {}
+            self.custom_props = {}
             self.styled_qml = None
             self.renderer_obj = types.SimpleNamespace(setSymbol=lambda _s: None)
             self._meta = _Meta()
             self._fields = QgsFields()
             self._features = []
+            self._selected = []
+            self._geom_type = 2
+            self._crs = QgsCoordinateReferenceSystem("EPSG:4326")
+            self._extent = QgsRectangle(87.0, 24.0, 87.3, 24.3)
+            self._temporal = _TemporalProps()
+            self._dp = None
 
         def id(self):
             return self._id
+
+        def name(self):
+            return self._name
+
+        def source(self):
+            return self.uri
+
+        def providerType(self):
+            return self._provider_type
+
+        def crs(self):
+            return self._crs
+
+        def extent(self):
+            return self._extent
 
         def isValid(self):
             return True
@@ -510,17 +772,51 @@ def _install_fake_qgis():
         def fields(self):
             return self._fields
 
-        def getFeatures(self):
+        def updateFields(self):
+            pass
+
+        def updateExtents(self):
+            pass
+
+        def getFeatures(self, req=None):
+            if req is not None and getattr(req, "rect", None) is not None:
+                rect_geom = QgsGeometry.fromRect(req.rect)
+                return [
+                    f
+                    for f in self._features
+                    if f.geometry() and not f.geometry().isEmpty() and f.geometry().intersects(rect_geom)
+                ]
             return list(self._features)
 
+        def selectedFeatures(self):
+            return list(self._selected)
+
+        def selectByExpression(self, _expr):
+            self._selected = list(self._features)
+
+        def selectedFeatureCount(self):
+            return len(self._selected)
+
         def dataProvider(self):
-            return object()
+            return self._dp
 
         def geometryType(self):
-            return 2
+            return self._geom_type
 
         def setFieldAlias(self, idx, alias):
             self.aliases[idx] = alias
+
+        def attributeAlias(self, idx):
+            return self.aliases.get(idx, "")
+
+        def setCustomProperty(self, key, val):
+            self.custom_props[key] = val
+
+        def customProperty(self, key, default=""):
+            return self.custom_props.get(key, default)
+
+        def temporalProperties(self):
+            return self._temporal
 
         def loadNamedStyle(self, path):
             self.styled_qml = path
@@ -542,10 +838,21 @@ def _install_fake_qgis():
             self._meta = m
 
     class QgsVectorLayer(_BaseLayer):
-        pass
+        def __init__(self, uri, name, provider):
+            super().__init__(uri, name, provider)
+            self._dp = _MockVectorProvider(self)
 
     class QgsRasterLayer(_BaseLayer):
-        pass
+        def __init__(self, uri, name, provider, sample_fn=None):
+            super().__init__(uri, name, provider)
+            self._dp = _MockRasterProvider(sample_fn)
+
+    class _LayerNode:
+        def __init__(self, lyr):
+            self._lyr = lyr
+
+        def isVisible(self):
+            return True
 
     class _LayerGroup:
         def __init__(self, name):
@@ -565,7 +872,32 @@ def _install_fake_qgis():
             return self.insertGroup(0, n)
 
         def insertLayer(self, _idx, lyr):
-            self.layers.append(lyr)
+            self.layers.insert(0, lyr)
+
+        def layerOrder(self):
+            out = list(self.layers)
+            for g in self.groups.values():
+                out.extend(g.layerOrder())
+            return out
+
+        def findLayer(self, lyr_id):
+            for lyr in self.layerOrder():
+                if lyr.id() == lyr_id:
+                    return _LayerNode(lyr)
+            return None
+
+    class _LayoutManager:
+        def __init__(self):
+            self.layouts = {}
+
+        def layoutByName(self, n):
+            return self.layouts.get(n)
+
+        def removeLayout(self, lyr):
+            self.layouts.pop(lyr.name, None)
+
+        def addLayout(self, lyr):
+            self.layouts[lyr.name] = lyr
 
     class QgsProject:
         _inst = None
@@ -573,6 +905,7 @@ def _install_fake_qgis():
         def __init__(self):
             self._layers = {}
             self._root = _LayerGroup("root")
+            self._layout_mgr = _LayoutManager()
 
         @classmethod
         def instance(cls):
@@ -583,8 +916,16 @@ def _install_fake_qgis():
         def layerTreeRoot(self):
             return self._root
 
-        def addMapLayer(self, layer, _add_to_legend=True):
+        def layoutManager(self):
+            return self._layout_mgr
+
+        def mapLayers(self):
+            return dict(self._layers)
+
+        def addMapLayer(self, layer, add_to_legend=True):
             self._layers[layer.id()] = layer
+            if add_to_legend:
+                self._root.insertLayer(0, layer)
 
     class QgsSettings:
         _store = {}
@@ -610,7 +951,10 @@ def _install_fake_qgis():
             self._params.append(p)
 
         def parameterAsSource(self, p, k, _c):
-            return p[k]
+            return p.get(k)
+
+        def parameterAsVectorLayer(self, p, k, _c):
+            return p.get(k)
 
         def parameterAsString(self, p, k, _c):
             return str(p.get(k, ""))
@@ -618,8 +962,14 @@ def _install_fake_qgis():
         def parameterAsEnum(self, p, k, _c):
             return int(p.get(k, 0))
 
+        def parameterAsInt(self, p, k, _c):
+            return int(p.get(k, 0))
+
         def parameterAsBool(self, p, k, _c):
             return bool(p.get(k, False))
+
+        def parameterAsExtent(self, p, k, _c, _crs=None):
+            return p.get(k)
 
         def parameterAsSink(self, p, k, _c, fields, wkb, crs):
             sink = p[k]
@@ -673,15 +1023,103 @@ def _install_fake_qgis():
     class QgsPalettedRasterRenderer:
         class Class:
             def __init__(self, val, color, label):
-                self.val, self.color, self.label = val, color, label
+                self.value, self.val, self.color, self.label = val, val, color, label
 
         def __init__(self, _dp, _band, entries):
             self.entries = entries
 
+        def classes(self):
+            return list(self.entries)
+
+    class QgsCategorizedSymbolRenderer:
+        def __init__(self, field, categories):
+            self.field = field
+            self.categories = list(categories)
+
+    class QgsRendererCategory:
+        def __init__(self, val, sym, label):
+            self.val, self.sym, self.label = val, sym, label
+
+    class QgsRaster:
+        IdentifyFormatValue = 1
+
+    class QgsUnitTypes:
+        LayoutMillimeters = 0
+        DistanceKilometers = 1
+
+    class QgsLayoutPoint:
+        def __init__(self, x, y, unit=0):
+            self.x, self.y, self.unit = x, y, unit
+
+    class QgsLayoutSize:
+        def __init__(self, w, h, unit=0):
+            self.w, self.h, self.unit = w, h, unit
+
+    class _LayoutItem:
+        def __init__(self, layout):
+            self.layout = layout
+            self.text = ""
+            self.title = ""
+            self.extent = None
+
+        def setRect(self, *args):
+            pass
+
+        def attemptMove(self, _p):
+            pass
+
+        def attemptResize(self, _s):
+            pass
+
+        def setExtent(self, ext):
+            self.extent = ext
+
+        def setFrameEnabled(self, _v):
+            pass
+
+        def setText(self, t):
+            self.text = t
+
+        def setTitle(self, t):
+            self.title = t
+
+        def setFont(self, _f):
+            pass
+
+        def setLinkedMap(self, _m):
+            pass
+
+        def setStyle(self, _s):
+            pass
+
+        def setUnits(self, _u):
+            pass
+
+        def setUnitLabel(self, _l):
+            pass
+
+    class QgsPrintLayout:
+        def __init__(self, project):
+            self.project = project
+            self.name = ""
+            self.items = []
+
+        def initializeDefaults(self):
+            pass
+
+        def setName(self, n):
+            self.name = n
+
+        def addLayoutItem(self, item):
+            self.items.append(item)
+
     class QgsProcessing:
         TypeVectorAnyGeometry = 0
+        TypeVectorPolygon = 2
+        TypeVector = 5
 
     class QgsWkbTypes:
+        NoGeometry = 0
         Point = 1
         Polygon = 3
         PointGeometry = 0
@@ -692,6 +1130,9 @@ def _install_fake_qgis():
         pass
 
     class _Param:
+        Integer = 0
+        Double = 1
+
         def __init__(self, *args, **kwargs):
             pass
 
@@ -700,20 +1141,30 @@ def _install_fake_qgis():
             pass
 
     core_mod.QgsApplication = QgsApplication
+    core_mod.QgsCategorizedSymbolRenderer = QgsCategorizedSymbolRenderer
     core_mod.QgsCoordinateReferenceSystem = QgsCoordinateReferenceSystem
     core_mod.QgsCoordinateTransform = QgsCoordinateTransform
+    core_mod.QgsDateTimeRange = QgsDateTimeRange
     core_mod.QgsFeature = QgsFeature
+    core_mod.QgsFeatureRequest = QgsFeatureRequest
     core_mod.QgsField = QgsField
     core_mod.QgsFields = QgsFields
     core_mod.QgsFillSymbol = types.SimpleNamespace(createSimple=lambda _d: _Sym())
     core_mod.QgsGeometry = QgsGeometry
     core_mod.QgsGraduatedSymbolRenderer = lambda fld, rngs: types.SimpleNamespace(field=fld, ranges=rngs)
+    core_mod.QgsLayoutItemLabel = type("QgsLayoutItemLabel", (_LayoutItem,), {})
+    core_mod.QgsLayoutItemLegend = type("QgsLayoutItemLegend", (_LayoutItem,), {})
+    core_mod.QgsLayoutItemMap = type("QgsLayoutItemMap", (_LayoutItem,), {})
+    core_mod.QgsLayoutItemScaleBar = type("QgsLayoutItemScaleBar", (_LayoutItem,), {})
+    core_mod.QgsLayoutPoint = QgsLayoutPoint
+    core_mod.QgsLayoutSize = QgsLayoutSize
     core_mod.QgsLineSymbol = types.SimpleNamespace(createSimple=lambda _d: _Sym())
     core_mod.QgsLocatorFilter = QgsLocatorFilter
     core_mod.QgsLocatorResult = QgsLocatorResult
     core_mod.QgsMarkerSymbol = types.SimpleNamespace(createSimple=lambda _d: _Sym())
     core_mod.QgsPalettedRasterRenderer = QgsPalettedRasterRenderer
     core_mod.QgsPointXY = QgsPointXY
+    core_mod.QgsPrintLayout = QgsPrintLayout
     core_mod.QgsProcessing = QgsProcessing
     core_mod.QgsProcessingAlgorithm = QgsProcessingAlgorithm
     core_mod.QgsProcessingContext = QgsProcessingContext
@@ -721,15 +1172,21 @@ def _install_fake_qgis():
     core_mod.QgsProcessingLayerPostProcessorInterface = QgsProcessingLayerPostProcessorInterface
     core_mod.QgsProcessingParameterBoolean = _Param
     core_mod.QgsProcessingParameterEnum = _Param
+    core_mod.QgsProcessingParameterExtent = _Param
     core_mod.QgsProcessingParameterFeatureSink = _Param
     core_mod.QgsProcessingParameterFeatureSource = _Param
+    core_mod.QgsProcessingParameterNumber = _Param
     core_mod.QgsProcessingParameterString = _Param
+    core_mod.QgsProcessingParameterVectorLayer = _Param
     core_mod.QgsProcessingProvider = QgsProcessingProvider
     core_mod.QgsProject = QgsProject
+    core_mod.QgsRaster = QgsRaster
     core_mod.QgsRasterLayer = QgsRasterLayer
     core_mod.QgsRectangle = QgsRectangle
+    core_mod.QgsRendererCategory = QgsRendererCategory
     core_mod.QgsRendererRange = lambda lo, hi, sym, lbl: (lo, hi, lbl)
     core_mod.QgsSettings = QgsSettings
+    core_mod.QgsUnitTypes = QgsUnitTypes
     core_mod.QgsVectorLayer = QgsVectorLayer
     core_mod.QgsWkbTypes = QgsWkbTypes
 
@@ -745,7 +1202,9 @@ def _install_fake_qgis():
 
     class QgsRubberBand:
         def __init__(self, canvas, gtype):
-            pass
+            self.gtype = gtype
+            self.last_geometry = None
+            self.reset_count = 0
 
         def setColor(self, _c):
             pass
@@ -756,12 +1215,20 @@ def _install_fake_qgis():
         def setWidth(self, _w):
             pass
 
-        def setToGeometry(self, _g, _l):
+        def setIcon(self, _i):
             pass
+
+        def setIconSize(self, _s):
+            pass
+
+        def setToGeometry(self, geom, _l=None):
+            self.last_geometry = geom
 
         def reset(self, _t):
-            pass
+            self.last_geometry = None
+            self.reset_count += 1
 
+    QgsRubberBand.ICON_CIRCLE = 4
     gui_mod.QgsMapToolEmitPoint = QgsMapToolEmitPoint
     gui_mod.QgsRubberBand = QgsRubberBand
 
@@ -789,6 +1256,8 @@ def _restore_qgis(saved):
         "corestack_qgis.ui",
         "corestack_qgis.locator",
         "corestack_qgis.map_tool",
+        "corestack_qgis.inspector",
+        "corestack_qgis.qgis_integrations",
         "corestack_qgis.styling",
         "corestack_qgis.processing_provider",
     )
@@ -822,7 +1291,7 @@ class _FakeFeedback:
 
 class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
     def test_plugins_qgis_org_zip_compliance(self):
-        zip_path = ROOT / "dist" / "qgis-corestack-0.1.0.zip"
+        zip_path = ROOT / "dist" / "qgis-corestack-0.2.0.zip"
         self.assertTrue(zip_path.is_file(), f"Run scripts/package_plugin.py first: {zip_path}")
         with zipfile.ZipFile(zip_path, "r") as zf:
             names = zf.namelist()
@@ -832,16 +1301,29 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
                 self.assertNotIn("__pycache__", name)
             self.assertIn("corestack_qgis/__init__.py", names)
             self.assertIn("corestack_qgis/metadata.txt", names)
+            self.assertIn("corestack_qgis/LICENSE", names)
             self.assertIn("corestack_qgis/icons/icon.png", names)
+            self.assertIn("corestack_qgis/inspector.py", names)
+            self.assertIn("corestack_qgis/qgis_integrations.py", names)
+            self.assertIn("corestack_qgis/core/meaning.py", names)
+            self.assertIn("corestack_qgis/core/charts.py", names)
+            self.assertIn("corestack_qgis/core/analytics.py", names)
             self.assertIn("corestack_qgis/resources/stac_catalog_index.json", names)
             self.assertIn("corestack_qgis/resources/stac_metadata_registry.json", names)
             self.assertTrue(zf.read("corestack_qgis/icons/icon.png").startswith(b"\x89PNG\r\n\x1a\n"))
+
+            license_txt = zf.read("corestack_qgis/LICENSE").decode("utf-8")
+            self.assertIn("GNU AFFERO GENERAL PUBLIC LICENSE", license_txt)
+
             cfg = configparser.ConfigParser()
             cfg.read_string(zf.read("corestack_qgis/metadata.txt").decode("utf-8"))
-            self.assertEqual(cfg["general"]["version"], "0.1.0")
+            self.assertEqual(cfg["general"]["name"], "CoRE Stack Explorer")
+            self.assertEqual(cfg["general"]["version"], "0.2.0")
+            self.assertEqual(cfg["general"]["author"], "Amit Kumar")
+            self.assertEqual(cfg["general"]["email"], "k.a.m.i.t@protonmail.com")
             self.assertEqual(cfg["general"]["hasProcessingProvider"], "yes")
 
-    def test_mock_pyqgis_lifecycle_locator_styling_and_five_processing_algorithms(self):
+    def test_mock_pyqgis_lifecycle_inspector_integrations_and_nine_algorithms(self):
         saved = _install_fake_qgis()
         try:
             from qgis.core import (
@@ -851,24 +1333,38 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
                 QgsField,
                 QgsFields,
                 QgsGeometry,
+                QgsPalettedRasterRenderer,
                 QgsPointXY,
+                QgsProject,
+                QgsRasterLayer,
                 QgsRectangle,
                 QgsVectorLayer,
+                QgsWkbTypes,
             )
             from qgis.PyQt.QtCore import QVariant
+            from qgis.PyQt.QtGui import QColor
 
             import corestack_qgis
             from corestack_qgis.core import ParsedStacItem
+            from corestack_qgis.inspector import inspect_loaded_qgis_layers, render_inspector_html
+            from corestack_qgis.qgis_integrations import (
+                compute_polygon_aoi_breakdown_qgis,
+                configure_temporal_properties_on_loaded_layers,
+                create_watershed_print_layout,
+                run_nrm_suitability_layer_qgis,
+            )
             from corestack_qgis.styling import StacLayerPostProcessor
 
             importlib.reload(corestack_qgis)
 
             extents = []
+            opened_layouts = []
             canvas = types.SimpleNamespace(
                 mapSettings=lambda: types.SimpleNamespace(
                     destinationCrs=lambda: QgsCoordinateReferenceSystem("EPSG:4326")
                 ),
-                extent=lambda: QgsRectangle(86.8, 23.9, 87.5, 24.4),
+                mapUnitsPerPixel=lambda: 0.0001,
+                extent=lambda: QgsRectangle(87.0, 24.0, 87.3, 24.3),
                 setExtent=lambda r: extents.append(r),
                 refresh=lambda: None,
                 mapTool=lambda: None,
@@ -887,9 +1383,9 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
                 removePluginWebMenu=lambda _m, _a: None,
                 registerLocatorFilter=lambda f: locators.append(f),
                 deregisterLocatorFilter=lambda f: locators.remove(f),
+                openLayoutDesigner=lambda layout: opened_layouts.append(layout),
             )
 
-            # Avoid live HTTP call during Dock initial dropdown population
             with mock.patch(
                 "corestack_qgis.core.stac_client.CoreStackStacClient.fetch_block_collection",
                 return_value=({}, []),
@@ -900,7 +1396,186 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             self.assertEqual(len(locators), 1)
             self.assertEqual(len(QgsApplication.processingRegistry().providers), 1)
 
-            # Test Ctrl+K Locator ('cs') with Hindi query and DIGIPIN
+            # 1. Verify Provider name & all 9 Processing algorithms
+            provider = QgsApplication.processingRegistry().providers[0]
+            self.assertEqual(provider.name(), "CoRE Stack")
+            algs = {a.name(): a for a in provider._algs}
+            self.assertEqual(
+                set(algs.keys()),
+                {
+                    "fetch_stac_layers",
+                    "watershed_stress_diagnostic",
+                    "trace_watershed_network",
+                    "aoi_landscape_breakdown",
+                    "nrm_site_suitability",
+                    "merge_dedup_mws",
+                    "batch_stac_dossier",
+                    "socio_env_stac_synthesis",
+                    "enrich_location_codes",
+                },
+            )
+
+            # 2. Populate project with mock loaded rasters (CLART, LULC 2017, LULC 2023, Slope %)
+            #    and mock loaded vectors (MWS Water Balance polygon + NREGA point)
+            project = QgsProject.instance()
+
+            r_clart = QgsRasterLayer("clart.tif", "CLART (Masalia)", "gdal", sample_fn=lambda x, y: 1.0)
+            r_clart.setCustomProperty("corestack/layer_key", "clart_raster")
+            r_clart.setRenderer(
+                QgsPalettedRasterRenderer(
+                    r_clart.dataProvider(),
+                    1,
+                    [QgsPalettedRasterRenderer.Class(1, QColor("#4ee323"), "Good Recharge")],
+                )
+            )
+            project.addMapLayer(r_clart)
+
+            r_lulc_17 = QgsRasterLayer("lulc_2017.tif", "LULC 2017 (Masalia)", "gdal", sample_fn=lambda x, y: 8.0)
+            r_lulc_17.setCustomProperty("corestack/layer_key", "land_use_land_cover_raster")
+            r_lulc_17.setCustomProperty("corestack/year", "2017")
+            project.addMapLayer(r_lulc_17)
+
+            r_lulc_23 = QgsRasterLayer("lulc_2023.tif", "LULC 2023 (Masalia)", "gdal", sample_fn=lambda x, y: 10.0)
+            r_lulc_23.setCustomProperty("corestack/layer_key", "land_use_land_cover_raster")
+            r_lulc_23.setCustomProperty("corestack/year", "2023")
+            project.addMapLayer(r_lulc_23)
+
+            r_slope = QgsRasterLayer("slope.tif", "Slope Percentage (Masalia)", "gdal", sample_fn=lambda x, y: 2.5)
+            r_slope.setCustomProperty("corestack/layer_key", "slope_percentage_raster")
+            project.addMapLayer(r_slope)
+
+            v_mws = QgsVectorLayer("mws_wb.geojson", "Change in Well Depth (Masalia)", "ogr")
+            v_mws.setCustomProperty("corestack/layer_key", "change_in_well_depth_vector")
+            v_mws._fields.append(QgsField("uid", QVariant.String))
+            v_mws._fields.append(QgsField("area_in_ha", QVariant.Double))
+            v_mws._fields.append(QgsField("2020_2021", QVariant.Double))
+            v_mws._fields.append(QgsField("2021_2022", QVariant.Double))
+            v_mws._fields.append(QgsField("Net2020_25", QVariant.Double))
+            mws_poly = QgsGeometry.fromRect(QgsRectangle(87.05, 24.05, 87.25, 24.25))
+            f_mws = QgsFeature(v_mws.fields())
+            f_mws.setGeometry(mws_poly)
+            f_mws.setAttributes(["12_404", 512.0, -0.4, -0.9, -1.3])
+            v_mws._features.append(f_mws)
+            project.addMapLayer(v_mws)
+
+            v_nrega = QgsVectorLayer("nrega.geojson", "NREGA Assets (Masalia)", "ogr")
+            v_nrega._geom_type = QgsWkbTypes.PointGeometry
+            v_nrega.setCustomProperty("corestack/layer_key", "nrega_vector")
+            v_nrega._fields.append(QgsField("Work_Name", QVariant.String))
+            v_nrega._fields.append(QgsField("Total_persondays", QVariant.Int))
+            f_nr = QgsFeature(v_nrega.fields())
+            f_nr.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(87.13, 24.14)))
+            f_nr.setAttributes(["Percolation Tank Construction", 320])
+            v_nrega._features.append(f_nr)
+            project.addMapLayer(v_nrega)
+
+            # 3. Test live CoRE Stack Inspector at (24.14, 87.13) + exact polygon canvas highlight!
+            plugin.inspect_point_on_canvas(24.14, 87.13)
+            self.assertIsNotNone(plugin._rubber_band.last_geometry)
+            self.assertEqual(plugin._rubber_band.last_geometry.kind, "polygon")
+
+            insp = inspect_loaded_qgis_layers(
+                iface, 24.14, 87.13, stac_index=plugin.stac_index, metadata_registry=plugin.metadata_registry
+            )
+            self.assertEqual(len(insp["raster_hits"]), 4)
+            self.assertEqual(len(insp["vector_hits"]), 2)
+            self.assertEqual(insp["mws_uid"], "12_404")
+            self.assertIn("land_use_land_cover_raster", insp["raster_trajectories"])
+            traj = insp["raster_trajectories"]["land_use_land_cover_raster"]
+            self.assertIn("Single Kharif Cropping (2017)", traj["summary"])
+            self.assertIn("Double Cropping (2023)", traj["summary"])
+
+            insp_html = render_inspector_html(insp)
+            self.assertIn("Good Recharge", insp_html)
+            self.assertIn("Multi-Year Pixel Trajectory", insp_html)
+            self.assertIn("data:image/png;base64,", insp_html)
+            self.assertIn("Percolation Tank Construction", insp_html)
+
+            # 4. Test Custom AOI Polygon Zonal Breakdown (direct + Processing algorithm)
+            aoi = QgsVectorLayer("memory", "My Village AOI", "memory")
+            f_aoi = QgsFeature(aoi.fields())
+            f_aoi.setGeometry(QgsGeometry.fromRect(QgsRectangle(87.10, 24.10, 87.18, 24.18)))
+            aoi._features.append(f_aoi)
+            aoi_res = compute_polygon_aoi_breakdown_qgis(aoi, grid_max_dim=20)
+            self.assertGreater(aoi_res["area_ha"], 0.0)
+            self.assertGreaterEqual(len(aoi_res["raster_summaries"]), 3)
+            clart_sum = next(r for r in aoi_res["raster_summaries"] if r["layer_key"] == "clart_raster")
+            self.assertEqual(clart_sum["classes"][0]["class_name"], "Good Recharge")
+            self.assertEqual(clart_sum["classes"][0]["percent"], 100.0)
+
+            fb = _FakeFeedback()
+            ctx = types.SimpleNamespace(transformContext=lambda: None, project=lambda: project)
+            aoi_sink = _FakeSink()
+            aoi_out = algs["aoi_landscape_breakdown"].processAlgorithm(
+                {"AOI_LAYER": aoi, "SELECTED_ONLY": False, "GRID_MAX_DIM": 20, "OUTPUT": aoi_sink},
+                ctx,
+                fb,
+            )
+            self.assertGreater(len(aoi_sink.features), 0)
+            self.assertIn("Good Recharge", aoi_out["SUMMARY_HTML"])
+
+            # 5. Test Programmable NRM Site Suitability (direct + Processing algorithm)
+            suit_lyr, suit_stats = run_nrm_suitability_layer_qgis(
+                "percolation_tank", QgsRectangle(87.10, 24.10, 87.18, 24.18), grid_dim=20
+            )
+            self.assertIsNotNone(suit_lyr)
+            self.assertGreater(suit_stats["high_ha"], 0.0)
+
+            suit_sink = _FakeSink()
+            suit_out = algs["nrm_site_suitability"].processAlgorithm(
+                {"PRESET": 1, "EXTENT": QgsRectangle(87.10, 24.10, 87.18, 24.18), "GRID_DIM": 20, "OUTPUT": suit_sink},
+                ctx,
+                fb,
+            )
+            self.assertGreater(suit_out["HIGH_HA"], 0.0)
+            self.assertGreater(len(suit_sink.features), 0)
+
+            # 6. Test Ridge-to-Valley Processing Algorithm on mock connectivity source
+            c_fields = QgsFields()
+            c_fields.append(QgsField("uid", QVariant.String))
+            c_fields.append(QgsField("upstream", QVariant.String))
+            c_fields.append(QgsField("downstream", QVariant.String))
+            c_feats = []
+            for uid, up, dn, x0 in [("UP1", "", "MID1", 87.0), ("MID1", "UP1", "DN1", 87.1), ("DN1", "MID1", "", 87.2)]:
+                cf = QgsFeature(c_fields)
+                cf.setGeometry(QgsGeometry.fromRect(QgsRectangle(x0, 24.0, x0 + 0.05, 24.05)))
+                cf.setAttributes([uid, up, dn])
+                c_feats.append(cf)
+            conn_src = types.SimpleNamespace(
+                fields=lambda: c_fields,
+                sourceCrs=lambda: QgsCoordinateReferenceSystem("EPSG:4326"),
+                getFeatures=lambda: c_feats,
+            )
+            net_sink = _FakeSink()
+            net_out = algs["trace_watershed_network"].processAlgorithm(
+                {"CONNECTIVITY_LAYER": conn_src, "SEED_UIDS": "MID1", "MAX_HOPS": 10, "OUTPUT": net_sink},
+                ctx,
+                fb,
+            )
+            self.assertEqual(net_out["UPSTREAM_COUNT"], 1)
+            self.assertEqual(net_out["DOWNSTREAM_COUNT"], 1)
+            self.assertEqual(len(net_sink.features), 3)
+
+            # 7. Test QGIS Temporal Controller Setup & Print-Ready Map Layout Composer
+            t_res = configure_temporal_properties_on_loaded_layers(project)
+            self.assertEqual(t_res["configured_count"], 2)
+            self.assertEqual(t_res["min_year"], 2017)
+            self.assertEqual(t_res["max_year"], 2023)
+            self.assertTrue(r_lulc_17.temporalProperties().active)
+            self.assertEqual(r_lulc_23.temporalProperties().range.begin.date.y, 2023)
+
+            layout = create_watershed_print_layout(
+                iface,
+                title="Masalia Watershed Plan",
+                subtitle="Dumka, Jharkhand",
+                summary_lines=["CLART Good Recharge: 48%", "GW Stress MWS: 12_404"],
+            )
+            self.assertIsNotNone(layout)
+            self.assertEqual(len(layout.items), 6)
+            self.assertEqual(len(opened_layouts), 1)
+            self.assertIn("Masalia Watershed Plan", project.layoutManager().layouts)
+
+            # 8. Test Ctrl+K Locator ('cs') with Hindi query and DIGIPIN
             fetched = []
             loc = locators[0]
             loc.resultFetched.connect(fetched.append)
@@ -911,21 +1586,7 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             loc.fetchResults("39J-49LL-8T4", None, None)
             self.assertTrue(any("DIGIPIN" in r.displayString for r in fetched))
 
-            # Verify all 5 Processing algorithms are registered
-            provider = QgsApplication.processingRegistry().providers[0]
-            algs = {a.name(): a for a in provider._algs}
-            self.assertEqual(
-                set(algs.keys()),
-                {
-                    "fetch_stac_layers",
-                    "merge_dedup_mws",
-                    "batch_stac_dossier",
-                    "socio_env_stac_synthesis",
-                    "enrich_location_codes",
-                },
-            )
-
-            # Run EnrichLocationCodesAlgorithm end-to-end against mock layer
+            # 9. Test EnrichLocationCodesAlgorithm & StacLayerPostProcessor
             src_fields = QgsFields()
             src_fields.append(QgsField("uid", QVariant.String))
             f_in = QgsFeature(src_fields)
@@ -939,8 +1600,6 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
                 getFeatures=lambda: [f_in],
             )
             sink = _FakeSink()
-            ctx = types.SimpleNamespace(transformContext=lambda: None)
-            fb = _FakeFeedback()
             algs["enrich_location_codes"].processAlgorithm(
                 {"INPUT": src, "ENTITY_TYPE": 0, "OUTPUT": sink}, ctx, fb
             )
@@ -948,7 +1607,6 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             self.assertEqual(sink.features[0]["digipin"], "39J-49LL-8T4")
             self.assertTrue(sink.features[0]["cs_handle"].startswith("CS-MWS:12_999@"))
 
-            # Verify StacLayerPostProcessor applies QML style & table:columns aliases
             vl = QgsVectorLayer("memory", "Drought", "ogr")
             vl._fields.append(QgsField("w_sev_2022", QVariant.Int))
             with tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False) as tf:
@@ -972,7 +1630,9 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
                     thumbnail_href="",
                     gee_asset_href="",
                     drive_link_href="",
-                    table_columns=[{"name": "w_sev_2022", "type": "int64", "description": "number of weeks in severe drought for 2022"}],
+                    table_columns=[
+                        {"name": "w_sev_2022", "type": "int64", "description": "number of weeks in severe drought for 2022"}
+                    ],
                     classification_classes=[],
                     raw={},
                 )

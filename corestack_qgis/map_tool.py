@@ -1,4 +1,4 @@
-"""CRS-safe Map-Click STAC Place & Micro-Watershed Dossier tool."""
+"""CRS-safe CoRE Stack Inspector map tool (inspects raster pixels & vector features on click)."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from qgis.PyQt.QtCore import pyqtSignal
 from .qt_compat import CROSS_CURSOR
 
 
-class CoreStackInspectMapTool(QgsMapToolEmitPoint):
-    """Emits WGS84 (lat, lon) on canvas click to fetch a live STAC Place & MWS Dossier."""
+class CoreStackInspectorMapTool(QgsMapToolEmitPoint):
+    """Emits WGS84 (lat, lon) on canvas click to run the CoRE Stack Inspector."""
 
     coordinateClicked = pyqtSignal(float, float)
 
@@ -40,3 +40,7 @@ class CoreStackInspectMapTool(QgsMapToolEmitPoint):
             return point
         xform = QgsCoordinateTransform(dest_crs, self._wgs84, QgsProject.instance())
         return xform.transform(point)
+
+
+# Backwards-compatible alias
+CoreStackInspectMapTool = CoreStackInspectorMapTool

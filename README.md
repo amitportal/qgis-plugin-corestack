@@ -1,44 +1,57 @@
-# CoRE Stack STAC Explorer & Methodologies Plugin for QGIS (`corestack_qgis`)
+# CoRE Stack Explorer Plugin for QGIS (`corestack_qgis`)
 
-100% **STAC-direct**, zero-dependency PyQGIS plugin for **[CoRE Stack](https://core-stack.org/)** — enabling NGOs, watershed planners, researchers, and GIS practitioners to discover, visualize, style, and analyze CoRE Stack's 80+ socio-ecological layers and Natural Resource Management (NRM) methodologies directly inside **QGIS 3.28+ and QGIS 4.x** with **no local backend server, no cloned CoRE Stack repository, and no external `pip` packages required**.
+**CoRE Stack Explorer** is a zero-dependency PyQGIS plugin for **[CoRE Stack](https://core-stack.org/)** — built for NGOs, watershed planners, Gram Sabhas, researchers, and GIS practitioners to **visualize, click-to-inspect, interpret, and analyze** CoRE Stack's 80+ socio-ecological layers and Natural Resource Management (NRM) methodologies directly inside **QGIS 3.28+ and QGIS 4.x**.
 
-Everything flows directly from CoRE Stack's public STAC catalog (`https://catalog.stac.core-stack.org/catalog.json`, with automatic failover to the S3 STAC mirror).
+No local backend server, no cloned CoRE Stack repository, and no external `pip` packages are required — public data catalogs, styles, and schemas are fetched transparently under the hood (with automatic mirror failover).
 
-## Four Native QGIS Integration Surfaces
+## What You Can Do in QGIS
 
-1. **CoRE Stack STAC Explorer Dock (`Explore STAC`):**
-   - Browse **643+ Tehsil/Block STAC collections across 25 states** (`State → District → Block`) and **23 Pan-India STAC collections**, grouped by theme with multi-year series selection (`Latest`, specific year, or `All Years Time-Series`).
-   - Live STAC Item Inspector showing methodology documentation (`properties.description`), S3 thumbnail preview (`assets.thumbnail.href`), raster class legends (`classification:classes`), and vector column schemas (`table:columns`).
-   - **1-Click Auto-Styled Loading:** Automatically downloads and applies official CoRE Stack QGIS `.qml` styles (`assets.style.href` from `core-stack-org/QGIS-Styles`), falls back to `QgsPalettedRasterRenderer` (from STAC `classification:classes`) or 5-class graduated choropleths (for SHRUG / Antyodaya / numeric indicators), and assigns human-readable **QGIS Field Aliases with units** from `table:columns`.
-2. **Guided NRM Methodology Bundles & STACD Pipeline Explorer (`Methodologies`):**
-   - **6 One-Click Methodology Bundles** loaded in optimal cartographic z-order (rasters bottom → polygons → boundaries → drainage lines → point assets on top):
-     1. *Know Your Landscape (KYL) Watershed Diagnostic*
-     2. *Water Structure & Recharge Planning (CLART Methodology)*
-     3. *Agricultural Drought & Cropping Vulnerability*
-     4. *Tree Health, Forest Fringe & Landscape Restoration*
-     5. *Soil Health & Agro-Ecology Assessment*
-     6. *Socio-Environmental & SHRUG v2.2 Multilevel Overlay*
-   - Interactive **STACD Pipeline DAG Explorer** tracing upstream inputs → algorithm → outputs → GitHub source code and loading any pipeline's output layer straight from STAC.
-3. **QGIS `Ctrl+K` Universal Locator (`cs`) & Click-to-Inspect Place Dossier (`Place Dossier`):**
-   - Search in **9 Indian Unicode scripts** (Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam), English fuzzy/phonetic spellings (`Orissa`/`Odisha`, `Masaliya`/`Masalia`), **DIGIPIN**, **Open Location Codes (Plus Codes)**, **`CS-*` entity handles**, or DD/DMS coordinates.
-   - Click anywhere on the QGIS map canvas to sample live STAC vector layers at that point and generate a formatted **Place & Micro-Watershed Dossier** exportable to **CSV, GeoJSON, or HTML**.
-4. **5 Native QGIS Processing Toolbox Algorithms (`CoRE Stack STAC & Methodologies`):**
-   - `corestack:fetch_stac_layers` — Load STAC layers or a complete Guided Methodology Bundle
-   - `corestack:merge_dedup_mws` — Multi-Tehsil MWS deduplicated merge & multi-layer indicator join by `uid`/`mws_id`
-   - `corestack:batch_stac_dossier` — Batch point/polygon spatial join & dossier enrichment against STAC layers
-   - `corestack:socio_env_stac_synthesis` — SHRUG & Socio-Environmental STAC rollup (extensive sum vs weighted intensive mean) + choropleth
-   - `corestack:enrich_location_codes` — Offline pure-Python OLC, DIGIPIN, and `CS-*` handle enrichment
+### 1. **CoRE Stack Inspector** (Dedicated Map Tool & Toolbar Button)
+Click anywhere on the QGIS map canvas to immediately see the **real properties and plain-English socio-ecological meaning** at that exact spot across all your loaded layers:
+- **Loaded Rasters (Exact Pixel Sampling):** Decodes CLART recharge/runoff classes (1–5), LULC classes (1–12), Terrain landforms (1–11), Slope %, Stream Order, Distance to Drainage, Soil Health (N/P/K/OC), Tree Health/Restoration, and DEM — plus **automatic multi-year pixel trajectory** whenever multiple years of LULC/water/tree layers are loaded (e.g. `2017 Single Kharif → 2023 Double Cropped`).
+- **Loaded Vectors (Exact Enclosing Polygon / Nearest Line & Point):** Highlights the **actual clicked polygon or feature geometry** on the QGIS map canvas and decodes wide CoRE Stack tables into human-readable indicators, inline **trend charts**, and NRM recommendations:
+  - Groundwater & 215-column Fortnightly Water Balance (net well-depth trend, recharge vs. decline)
+  - 103-column LULC & 56-column Cropping Intensity (Single-Kharif rainfed dependence vs. Double/Triple cropping)
+  - 169-column Surface Waterbodies (Kharif → Rabi → Zaid persistence & desilting/rejuvenation priority)
+  - Drought Frequency & Causality (visual 2017–2024 severity strip & dry-spell count)
+  - Aquifers & Stage of Groundwater Extraction (SOGE), Terrain Clusters, Villages / Mission Antyodaya, and NREGA assets
+- Optional **"Fetch Remote Block Summary"** button queries enclosing tehsil data even before loading layers; export any inspection report to **HTML, GeoJSON, or CSV**.
+
+### 2. **Analyze & Plan — Native QGIS Desktop Integrations**
+Harness full desktop QGIS capabilities on CoRE Stack data:
+- **Watershed Stress & Opportunity Diagnostic:** Evaluates every Micro-Watershed (`uid`) across groundwater stress, drought incidence, rainfed single-Kharif irrigation risk, and seasonal pond rejuvenation opportunities; adds a categorized priority layer (`Critical / High / Moderate / Stable`) with **1-click native QGIS canvas feature selection** filters (`Critical/High`, `GW Stress`, `Drought`, `Rainfed`, `Waterbody Rejuv`).
+- **Ridge-to-Valley Hydrological Network Tracer:** Traces all upstream catchment (ridge) and downstream cascade (valley) micro-watersheds from the selected/clicked MWS using `mws_connectivity_vector` and adds an annotated flow-chain layer.
+- **Custom AOI / Polygon Zonal Landscape & CLART Breakdown:** Pick *any* QGIS polygon layer (a village, Gram Panchayat, farm plot, or temporary scratch polygon you drew) to compute hectare & `%` class breakdowns across all loaded CoRE Stack rasters and intersecting vectors.
+- **Programmable NRM Intervention Site Suitability Mapper:** Combines loaded CLART, Slope %, LULC, Stream Order, Drainage Distance, and Natural Depressions rasters into styled candidate-zone layers for **Check Dams**, **Percolation Tanks**, **Farm Ponds**, or **Contour Trenches & Commons Restoration** (automatically excluding Built-up & Perennial Water).
+- **1-Click QGIS Temporal Animation (`QgsDateTimeRange`):** Auto-configures July 1 – June 30 Indian agricultural-year ranges on loaded multi-year layers so you can scrub or export animated time-lapses with QGIS's built-in Temporal Controller.
+- **1-Click Print-Ready Watershed Map Layout (`QgsPrintLayout`):** Builds an A4 Landscape publication/Gram-Sabha planning map (map frame, title, linked legend, watershed summary box, metric scale bar, attribution footer) and opens QGIS Layout Designer directly.
+
+### 3. **Layers & Guided NRM Methodology Bundles**
+- Browse **643+ Tehsils/Blocks across 25 states** (`State → District → Block`) and **23 Pan-India collections** with multi-year selection (`Latest`, specific year, or `All Years Time-Series`).
+- Load any of **6 Guided NRM Methodology Bundles** (*Know Your Landscape*, *CLART Water Recharge*, *Drought & Cropping Vulnerability*, *Forest & Restoration*, *Soil Health*, *Socio-Environmental & SHRUG*) in optimal cartographic z-order with official CoRE Stack `.qml` styles and human-readable field aliases.
+- Quiet supporting helpers: `Ctrl+K` Locator (`cs`) with 9-script Indic search & DIGIPIN/OLC/`CS-*` coordinate lookup, plus an expandable Methodology Lineage Viewer.
+
+### 4. **9 Native QGIS Processing Toolbox Algorithms (`CoRE Stack`)**
+Chainable in QGIS Graphical Modeler & batch processing:
+1. `corestack:fetch_stac_layers` — Load CoRE Stack Layers or Methodology Bundle
+2. `corestack:watershed_stress_diagnostic` — Watershed Stress & Opportunity Diagnostic
+3. `corestack:trace_watershed_network` — Trace Upstream & Downstream Watershed Network (Ridge-to-Valley)
+4. `corestack:aoi_landscape_breakdown` — AOI / Polygon Landscape & CLART Area Breakdown
+5. `corestack:nrm_site_suitability` — NRM Intervention Site Suitability Mapper
+6. `corestack:merge_dedup_mws` — Multi-Tehsil Micro-Watershed Merge & Indicator Join
+7. `corestack:batch_stac_dossier` — Sample CoRE Stack Layers at Points / Polygons
+8. `corestack:socio_env_stac_synthesis` — Socio-Environmental & Welfare Choropleth Synthesis
+9. `corestack:enrich_location_codes` — Enrich Vector Layer with Location Codes
 
 ## Installation
 
 1. Open QGIS → **Plugins → Manage and Install Plugins → Install from ZIP**.
-2. Select `qgis-corestack-0.1.0.zip` and click **Install Plugin**.
+2. Select `qgis-corestack-0.2.0.zip` and click **Install Plugin**.
 3. Pair optionally with `qgis-digipin-0.1.0.zip` (`DIGIPIN Spatial Grid & Search`) for live dynamic DIGIPIN canvas grid overlays.
 
-## Development, Bootstrapping & Testing
+## Development & Verification
 
 ```bash
-python3 scripts/build_stac_bootstrap_resources.py
 python3 scripts/package_plugin.py
 python3 -m unittest discover -s tests -v
 ```
@@ -47,5 +60,5 @@ python3 -m unittest discover -s tests -v
 
 - **Author:** Amit Kumar (`k.a.m.i.t@protonmail.com`)
 - **Plugin code:** GNU Affero General Public License v3.0 or later (**AGPL-3.0-or-later**) — see [LICENSE](LICENSE).
-- **CoRE Stack public STAC secondary datasets:** **CC-BY-4.0 / CC-BY-SA-4.0**
+- **CoRE Stack secondary datasets:** **CC-BY-4.0 / CC-BY-SA-4.0**
 - **Community data governance:** Primary community datasets remain owned and governed by respective village Gram Sabhas.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate PNG icon, validate plugins.qgis.org compliance, and build dist/qgis-corestack-0.1.0.zip."""
+"""Generate PNG icon, validate plugins.qgis.org compliance, and build dist/qgis-corestack-<version>.zip."""
 
 from __future__ import annotations
 
@@ -121,6 +121,11 @@ def build_zip() -> Path:
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     zip_name = f"qgis-corestack-{version}.zip"
     zip_path = DIST_DIR / zip_name
+
+    # Remove stale zip / sha256 artifacts from earlier versions in dist/
+    for old in DIST_DIR.glob("qgis-corestack-*.zip*"):
+        if old.name not in (zip_name, f"{zip_name}.sha256"):
+            old.unlink()
 
     license_dst = PKG_DIR / "LICENSE"
     license_src = ROOT / "LICENSE"

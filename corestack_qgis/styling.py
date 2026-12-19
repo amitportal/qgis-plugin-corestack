@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
 from qgis.core import (
+    QgsCategorizedSymbolRenderer,
     QgsFillSymbol,
     QgsGraduatedSymbolRenderer,
     QgsLineSymbol,
@@ -22,6 +23,7 @@ from qgis.core import (
     QgsPalettedRasterRenderer,
     QgsProcessingLayerPostProcessorInterface,
     QgsRasterLayer,
+    QgsRendererCategory,
     QgsRendererRange,
     QgsVectorLayer,
     QgsWkbTypes,
@@ -67,7 +69,7 @@ def apply_layer_metadata(layer, item: Optional[ParsedStacItem] = None, extra_abs
         if extra_abstract:
             abstract_parts.append(extra_abstract)
         abstract_parts.append(
-            "Source: CoRE Stack Public STAC Catalog (CC-BY-4.0 / CC-BY-SA-4.0). "
+            "Source: CoRE Stack (https://core-stack.org) — CC-BY-4.0 / CC-BY-SA-4.0. "
             "Primary community datasets remain governed by village Gram Sabhas."
         )
         meta.setAbstract("\n\n".join(abstract_parts))
@@ -264,3 +266,37 @@ class StacLayerPostProcessor(QgsProcessingLayerPostProcessorInterface):
             layer_key=self._layer_key,
             metadata_registry=self._registry,
         )
+
+
+class CategorizedLayerPostProcessor(QgsProcessingLayerPostProcessorInterface):
+    """Main-thread post-processor applying a clean categorized polygon renderer + CoRE Stack attribution."""
+
+    def __init__(
+        self,
+        *,
+        category_field: str,
+        category_colors: Dict[str, str],
+        opacity: float = 0.72,
+        extra_abstract: str = "",
+    ):
+        super().__init__()
+        self._field = category_field
+        self._colors = dict(category_colors)
+        self._opacity = opacity
+        self._abstract = extra_abstract
+
+    def postProcessLayer(self, layer, context, feedback):
+        try:
+            categories = []
+            for cat_val, hex_col in self._colors.items():
+                sym = QgsFillSymbol.createSimple(
+                    {"color": hex_col, "outline_color": "#1e293b", "outline_width": "0.35"}
+                )
+                sym.setOpacity(self._opacity)
+                categories.append(QgsRendererCategory(cat_val, sym, str(cat_val)))
+            if categories:
+                layer.setRenderer(QgsCategorizedSymbolRenderer(self._field, categories))
+                layer.triggerRepaint()
+        except Exception:
+            pass
+        apply_layer_metadata(layer, extra_abstract=self._abstract)

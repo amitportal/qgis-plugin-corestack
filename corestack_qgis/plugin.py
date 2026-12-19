@@ -1,4 +1,4 @@
-"""Main PyQGIS plugin controller for CoRE Stack STAC Explorer & Methodologies."""
+"""Main PyQGIS plugin controller for CoRE Stack Explorer."""
 
 from __future__ import annotations
 
@@ -29,22 +29,23 @@ from .core import (
     CoreStackStacClient,
     ParsedStacItem,
     derive_wms_url_from_wcs_or_wfs,
+    extract_year_from_layer_name,
     load_stac_catalog_index,
     load_stac_metadata_registry,
 )
 from .locator import CoreStackLocatorFilter
-from .map_tool import CoreStackInspectMapTool
+from .map_tool import CoreStackInspectorMapTool
 from .processing_provider import CoreStackProcessingProvider
 from .qt_compat import RIGHT_DOCK_AREA
 from .styling import apply_stac_styling_and_schema
 from .ui.dock_widget import CoreStackDockWidget
 
-MENU_NAME = "&CoRE Stack STAC"
+MENU_NAME = "&CoRE Stack"
 _SETTINGS_PREFIX = "corestack_qgis"
 
 
 class CoreStackQgisPlugin:
-    """Lifecycle manager for the 100% STAC-direct CoRE Stack QGIS plugin."""
+    """Lifecycle manager for the CoRE Stack Explorer QGIS plugin."""
 
     def __init__(self, iface):
         self.iface = iface
@@ -59,10 +60,12 @@ class CoreStackQgisPlugin:
 
         self.dock: Optional[CoreStackDockWidget] = None
         self.locator_filter: Optional[CoreStackLocatorFilter] = None
-        self.map_tool: Optional[CoreStackInspectMapTool] = None
+        self.map_tool: Optional[CoreStackInspectorMapTool] = None
         self.provider: Optional[CoreStackProcessingProvider] = None
         self._rubber_band: Optional[QgsRubberBand] = None
+        self._point_marker: Optional[QgsRubberBand] = None
         self._actions = []
+        self._inspect_action: Optional[QAction] = None
         self._prev_map_tool = None
 
     def _icon(self) -> QIcon:
@@ -74,20 +77,22 @@ class CoreStackQgisPlugin:
         self.iface.addDockWidget(RIGHT_DOCK_AREA, self.dock)
         self.dock.hide()
 
-        open_action = QAction(icon, "CoRE Stack STAC Explorer & Methodologies", self.iface.mainWindow())
+        open_action = QAction(icon, "CoRE Stack Explorer", self.iface.mainWindow())
         open_action.triggered.connect(self.toggle_dock)
         self.iface.addToolBarIcon(open_action)
         self.iface.addPluginToWebMenu(MENU_NAME, open_action)
         self._actions.append(open_action)
 
-        self.map_tool = CoreStackInspectMapTool(self.iface.mapCanvas())
-        self.map_tool.coordinateClicked.connect(self.inspect_coordinate_dossier)
+        self.map_tool = CoreStackInspectorMapTool(self.iface.mapCanvas())
+        self.map_tool.coordinateClicked.connect(self.inspect_point_on_canvas)
 
-        inspect_action = QAction(icon, "Click Map for STAC Place & MWS Dossier", self.iface.mainWindow())
+        inspect_action = QAction(icon, "CoRE Stack Inspector", self.iface.mainWindow())
         inspect_action.setCheckable(True)
         inspect_action.toggled.connect(self.set_inspect_tool_active)
+        self.iface.addToolBarIcon(inspect_action)
         self.iface.addPluginToWebMenu(MENU_NAME, inspect_action)
         self._actions.append(inspect_action)
+        self._inspect_action = inspect_action
 
         self.locator_filter = CoreStackLocatorFilter(self, self.iface.mainWindow())
         if hasattr(self.iface, "registerLocatorFilter"):
@@ -100,7 +105,7 @@ class CoreStackQgisPlugin:
 
     def unload(self):
         self.set_inspect_tool_active(False)
-        self._clear_highlight()
+        self.clear_highlights()
         if self.locator_filter is not None and hasattr(self.iface, "deregisterLocatorFilter"):
             self.iface.deregisterLocatorFilter(self.locator_filter)
             self.locator_filter = None
@@ -136,11 +141,21 @@ class CoreStackQgisPlugin:
 
     def set_inspect_tool_active(self, active: bool):
         canvas = self.iface.mapCanvas()
+        if self._inspect_action is not None and hasattr(self._inspect_action, "setChecked"):
+            if self._inspect_action.isChecked() != bool(active):
+                self._inspect_action.blockSignals(True)
+                self._inspect_action.setChecked(bool(active))
+                self._inspect_action.blockSignals(False)
+        if self.dock is not None and hasattr(self.dock, "sync_inspector_toggle"):
+            self.dock.sync_inspector_toggle(bool(active))
+
         if active and self.map_tool is not None:
             self._prev_map_tool = canvas.mapTool()
             canvas.setMapTool(self.map_tool)
-            if self.dock is not None and not self.dock.isVisible():
-                self.dock.show()
+            if self.dock is not None:
+                if not self.dock.isVisible():
+                    self.dock.show()
+                self.dock.tabs.setCurrentIndex(1)
         elif not active and self.map_tool is not None:
             if canvas.mapTool() == self.map_tool:
                 if self._prev_map_tool is not None:
@@ -167,34 +182,68 @@ class CoreStackQgisPlugin:
             return None
         return ((bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0)
 
-    def _clear_highlight(self):
+    def clear_highlights(self):
+        for rb in (self._rubber_band, self._point_marker):
+            if rb is not None:
+                try:
+                    rb.reset(QgsWkbTypes.PolygonGeometry)
+                except Exception:
+                    pass
+        self._rubber_band = None
+        self._point_marker = None
+
+    def highlight_click_point(self, wgs_lat: float, wgs_lon: float):
+        """Place a clean point crosshair marker at the exact clicked location."""
+        canvas = self.iface.mapCanvas()
+        if self._point_marker is not None:
+            try:
+                self._point_marker.reset(QgsWkbTypes.PointGeometry)
+            except Exception:
+                pass
+        rb = QgsRubberBand(canvas, QgsWkbTypes.PointGeometry)
+        rb.setColor(QColor("#dc2626"))
+        rb.setWidth(3)
+        pt = QgsPointXY(wgs_lon, wgs_lat)
+        wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
+        dest_crs = canvas.mapSettings().destinationCrs()
+        if dest_crs.isValid() and dest_crs.authid() != "EPSG:4326":
+            pt = QgsCoordinateTransform(wgs84, dest_crs, QgsProject.instance()).transform(pt)
+        rb.setToGeometry(QgsGeometry.fromPointXY(pt), None)
+        self._point_marker = rb
+
+    def highlight_qgs_geometry(self, geom: QgsGeometry, src_crs: Optional[QgsCoordinateReferenceSystem] = None):
+        """Highlight the ACTUAL clicked polygon, line, or point geometry on the QGIS map canvas."""
+        if geom is None or (hasattr(geom, "isEmpty") and geom.isEmpty()):
+            return
+        canvas = self.iface.mapCanvas()
         if self._rubber_band is not None:
             try:
                 self._rubber_band.reset(QgsWkbTypes.PolygonGeometry)
             except Exception:
                 pass
-            self._rubber_band = None
+        gcopy = QgsGeometry(geom)
+        dest_crs = canvas.mapSettings().destinationCrs()
+        if src_crs is not None and src_crs.isValid() and dest_crs.isValid() and src_crs.authid() != dest_crs.authid():
+            try:
+                if hasattr(gcopy, "transform"):
+                    gcopy.transform(QgsCoordinateTransform(src_crs, dest_crs, QgsProject.instance()))
+            except Exception:
+                pass
+        gtype = gcopy.type() if hasattr(gcopy, "type") else QgsWkbTypes.PolygonGeometry
+        rb = QgsRubberBand(canvas, gtype)
+        rb.setColor(QColor("#0f766e"))
+        rb.setFillColor(QColor(15, 118, 110, 48))
+        rb.setWidth(2.5 if hasattr(rb, "setWidth") else 2)
+        rb.setToGeometry(gcopy, None)
+        self._rubber_band = rb
 
     def highlight_point_or_bbox(self, bbox: Tuple[float, float, float, float]):
-        canvas = self.iface.mapCanvas()
-        self._clear_highlight()
-        rb = QgsRubberBand(canvas, QgsWkbTypes.PolygonGeometry)
-        rb.setColor(QColor("#2a9d8f"))
-        rb.setFillColor(QColor(42, 157, 143, 45))
-        rb.setWidth(2)
-        wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
-        dest_crs = canvas.mapSettings().destinationCrs()
-        xform = (
-            QgsCoordinateTransform(wgs84, dest_crs, QgsProject.instance())
-            if dest_crs.isValid() and dest_crs.authid() != "EPSG:4326"
-            else None
-        )
         w, s, e, n = bbox
         pts = [QgsPointXY(w, s), QgsPointXY(e, s), QgsPointXY(e, n), QgsPointXY(w, n), QgsPointXY(w, s)]
-        if xform is not None:
-            pts = [xform.transform(p) for p in pts]
-        rb.setToGeometry(QgsGeometry.fromPolygonXY([pts]), None)
-        self._rubber_band = rb
+        self.highlight_qgs_geometry(
+            QgsGeometry.fromPolygonXY([pts]),
+            QgsCoordinateReferenceSystem("EPSG:4326"),
+        )
 
     def focus_wgs84_bbox(self, bbox: Tuple[float, float, float, float]):
         w, s, e, n = bbox
@@ -208,7 +257,19 @@ class CoreStackQgisPlugin:
             rect = QgsCoordinateTransform(wgs84, dest_crs, QgsProject.instance()).transformBoundingBox(rect)
         canvas.setExtent(rect)
         canvas.refresh()
-        self.highlight_point_or_bbox(bbox)
+
+    def zoom_to_qgs_geometry(self, geom: QgsGeometry, src_crs: Optional[QgsCoordinateReferenceSystem] = None):
+        if geom is None or (hasattr(geom, "isEmpty") and geom.isEmpty()):
+            return
+        rect = geom.boundingBox()
+        canvas = self.iface.mapCanvas()
+        dest_crs = canvas.mapSettings().destinationCrs()
+        if src_crs is not None and src_crs.isValid() and dest_crs.isValid() and src_crs.authid() != dest_crs.authid():
+            rect = QgsCoordinateTransform(src_crs, dest_crs, QgsProject.instance()).transformBoundingBox(rect)
+        if hasattr(rect, "scale"):
+            rect.scale(1.25)
+        canvas.setExtent(rect)
+        canvas.refresh()
 
     def select_block_in_dock(self, block_rec: Dict[str, Any]):
         if self.dock is not None:
@@ -229,18 +290,23 @@ class CoreStackQgisPlugin:
             self.dock.tabs.setCurrentIndex(0)
             self.dock.layer_filter_input.setText(text)
 
-    def inspect_coordinate_dossier(self, lat: float, lon: float):
+    def inspect_point_on_canvas(self, lat: float, lon: float):
+        """Instant CoRE Stack Inspector action on canvas click."""
+        self.highlight_click_point(lat, lon)
         if self.dock is not None:
             self.dock.show()
             self.dock.raise_()
-            self.dock.run_dossier_for_latlon(lat, lon)
+            self.dock.run_inspector_at(lat, lon)
+
+    # Backwards-compatible alias
+    inspect_coordinate_dossier = inspect_point_on_canvas
 
     def _ensure_layer_group(self, group_label: str, theme: str):
         project = QgsProject.instance()
         root = project.layerTreeRoot()
         if root is None:
             return None
-        top = root.findGroup("CoRE Stack STAC") or root.insertGroup(0, "CoRE Stack STAC")
+        top = root.findGroup("CoRE Stack") or root.insertGroup(0, "CoRE Stack")
         sub = top.findGroup(group_label) or top.addGroup(group_label)
         return sub.findGroup(theme) or sub.addGroup(theme)
 
@@ -253,9 +319,10 @@ class CoreStackQgisPlugin:
         layer_key: str,
         theme: str,
         group_label: str,
+        year: Optional[str] = None,
         prefer_wms: bool = False,
     ) -> bool:
-        """Main-thread loader constructing QgsRasterLayer/QgsVectorLayer and applying STAC styling & aliases."""
+        """Main-thread loader constructing QgsRasterLayer/QgsVectorLayer with styling, aliases, & metadata tags."""
         title = item.title or layer_key
         layer = None
 
@@ -275,6 +342,13 @@ class CoreStackQgisPlugin:
         if layer is None or (hasattr(layer, "isValid") and not layer.isValid()):
             return False
 
+        # Tag layer so CoRE Stack Inspector, Temporal Controller & Analytics always identify it cleanly
+        if hasattr(layer, "setCustomProperty"):
+            layer.setCustomProperty("corestack/layer_key", layer_key)
+            yr_tag = year or extract_year_from_layer_name(item.item_id) or ""
+            if yr_tag:
+                layer.setCustomProperty("corestack/year", yr_tag)
+
         if not (prefer_wms and item.is_raster):
             apply_stac_styling_and_schema(
                 layer,
@@ -291,4 +365,6 @@ class CoreStackQgisPlugin:
             group.insertLayer(0, layer)
         else:
             project.addMapLayer(layer)
+        if self.dock is not None and hasattr(self.dock, "refresh_aoi_layer_combo"):
+            self.dock.refresh_aoi_layer_combo()
         return True

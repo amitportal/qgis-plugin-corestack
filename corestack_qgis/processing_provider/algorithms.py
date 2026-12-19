@@ -1,11 +1,15 @@
-"""Five 100% STAC-direct QGIS Processing Toolbox algorithms for CoRE Stack.
+"""Nine zero-dependency QGIS Processing Toolbox algorithms for CoRE Stack Explorer.
 
 Algorithms:
-  1. corestack:fetch_stac_layers          — Load STAC layer(s) or a Guided Methodology Bundle with auto QML styling & aliases
-  2. corestack:merge_dedup_mws            — Multi-Tehsil MWS deduplicated merge & multi-layer indicator join by uid/mws_id
-  3. corestack:batch_stac_dossier         — Sample enclosing STAC block vector layers at every feature of a user point/polygon layer
-  4. corestack:socio_env_stac_synthesis   — Socio-environmental & SHRUG STAC layer fetch + intensive/extensive rollup + choropleth
-  5. corestack:enrich_location_codes      — Offline pure-Python OLC, DIGIPIN, and CS-* entity handle enrichment
+  1. corestack:fetch_stac_layers            — Load CoRE Stack Layers or Methodology Bundle
+  2. corestack:watershed_stress_diagnostic  — Watershed Stress & Opportunity Diagnostic
+  3. corestack:trace_watershed_network      — Trace Upstream & Downstream Watershed Network (Ridge-to-Valley)
+  4. corestack:aoi_landscape_breakdown      — AOI / Polygon Landscape & CLART Area Breakdown
+  5. corestack:nrm_site_suitability         — NRM Intervention Site Suitability Mapper
+  6. corestack:merge_dedup_mws              — Multi-Tehsil Micro-Watershed Merge & Indicator Join
+  7. corestack:batch_stac_dossier           — Sample CoRE Stack Layers at Points / Polygons
+  8. corestack:socio_env_stac_synthesis     — Socio-Environmental & Welfare Choropleth Synthesis
+  9. corestack:enrich_location_codes        — Enrich Vector Layer with Location Codes
 """
 
 from __future__ import annotations
@@ -27,10 +31,15 @@ from qgis.core import (
     QgsProcessingException,
     QgsProcessingParameterBoolean,
     QgsProcessingParameterEnum,
+    QgsProcessingParameterExtent,
     QgsProcessingParameterFeatureSink,
     QgsProcessingParameterFeatureSource,
+    QgsProcessingParameterNumber,
     QgsProcessingParameterString,
+    QgsProcessingParameterVectorLayer,
+    QgsProject,
     QgsRasterLayer,
+    QgsRectangle,
     QgsVectorLayer,
     QgsWkbTypes,
 )
@@ -39,10 +48,14 @@ from qgis.PyQt.QtCore import QVariant
 from ..core import (
     DEFAULT_STAC_ROOT_URL,
     GUIDED_METHODOLOGY_BUNDLES,
+    NRM_SUITABILITY_PRESETS,
     CoreStackStacClient,
     build_corestack_handle,
+    compute_nrm_suitability_grid,
+    evaluate_mws_stress_and_opportunities,
     find_enclosing_stac_blocks,
     get_methodology_bundle,
+    infer_corestack_layer_key,
     infer_entity_type,
     load_stac_catalog_index,
     load_stac_metadata_registry,
@@ -50,12 +63,34 @@ from ..core import (
     merge_and_deduplicate_mws_collections,
     search_stac_index,
     synthesize_socio_env_rollup,
+    trace_mws_hydrological_network,
 )
-from ..core.vector_ops import find_containing_feature
-from ..styling import StacLayerPostProcessor
+from ..core.vector_ops import extract_mws_uid, find_containing_feature
+from ..qgis_integrations import (
+    _approx_pixel_area_ha,
+    _sample_raster_grid_for_extent,
+    compute_polygon_aoi_breakdown_qgis,
+    render_aoi_breakdown_html,
+)
+from ..styling import CategorizedLayerPostProcessor, StacLayerPostProcessor
 
 _BUNDLE_IDS = ["none"] + [b.id for b in GUIDED_METHODOLOGY_BUNDLES]
 _BUNDLE_LABELS = ["(Use explicit layer keys below)"] + [b.title for b in GUIDED_METHODOLOGY_BUNDLES]
+
+_SUITABILITY_PRESET_IDS = list(NRM_SUITABILITY_PRESETS.keys())
+_SUITABILITY_PRESET_LABELS = [NRM_SUITABILITY_PRESETS[k]["title"] for k in _SUITABILITY_PRESET_IDS]
+
+_DIAGNOSTIC_LAYER_KEYS = (
+    "change_in_well_depth_vector",
+    "water_balance_fortnightly_vector",
+    "drought_frequency_vector",
+    "drought_causality_vector",
+    "cropping_intensity_vector",
+    "land_use_land_cover_vector",
+    "stage_of_groundwater_extraction_vector",
+    "aquifer_vector",
+    "surface_water_bodies_vector",
+)
 
 
 def _resolve_block_records(
@@ -69,13 +104,13 @@ def _resolve_block_records(
         hits = search_stac_index(token, stac_index, metadata_registry, limit=3)
         block_hit = next((h for h in hits if h.kind == "block"), None)
         if block_hit is None:
-            raise QgsProcessingException(f"No CoRE Stack STAC block matched '{token}'.")
+            raise QgsProcessingException(f"No CoRE Stack tehsil/block matched '{token}'.")
         rec = block_hit.payload
         if rec["collection_url"] not in seen_urls:
             seen_urls.add(rec["collection_url"])
             resolved.append(rec)
     if not resolved:
-        raise QgsProcessingException("Specify at least one STAC block/tehsil query (e.g. 'Masalia, Dumka').")
+        raise QgsProcessingException("Specify at least one tehsil/block query (e.g. 'Masalia, Dumka').")
     return resolved
 
 
@@ -99,6 +134,35 @@ def _geojson_geom_to_qgs_geometry(geom_dict: Optional[Dict[str, Any]]) -> QgsGeo
     return QgsGeometry()
 
 
+def _qgs_geometry_to_geojson(geom: Optional[QgsGeometry]) -> Optional[Dict[str, Any]]:
+    if geom is None or geom.isEmpty():
+        return None
+    if hasattr(geom, "asJson"):
+        try:
+            raw = geom.asJson()
+            if raw:
+                return json.loads(raw)
+        except Exception:
+            pass
+    if hasattr(geom, "asPolygon"):
+        try:
+            rings = geom.asPolygon()
+            if rings:
+                return {
+                    "type": "Polygon",
+                    "coordinates": [[[float(pt.x()), float(pt.y())] for pt in ring] for ring in rings],
+                }
+        except Exception:
+            pass
+    if hasattr(geom, "asPoint"):
+        try:
+            pt = geom.asPoint()
+            return {"type": "Point", "coordinates": [float(pt.x()), float(pt.y())]}
+        except Exception:
+            pass
+    return None
+
+
 def _qvariant_for_value(val: Any):
     if isinstance(val, bool):
         return QVariant.Int
@@ -109,8 +173,54 @@ def _qvariant_for_value(val: Any):
     return QVariant.String
 
 
+def _write_geojson_fc_to_sink(
+    alg: QgsProcessingAlgorithm,
+    parameters,
+    output_param: str,
+    context,
+    fc: Dict[str, Any],
+    wkb_type=QgsWkbTypes.Polygon,
+) -> Tuple[str, int]:
+    features = fc.get("features") or []
+    col_order: List[str] = []
+    col_types: Dict[str, Any] = {}
+    for feat in features:
+        for k, v in (feat.get("properties") or {}).items():
+            if isinstance(v, (dict, list)):
+                continue
+            if k not in col_types:
+                col_order.append(k)
+                col_types[k] = _qvariant_for_value(v)
+
+    fields = QgsFields()
+    for col in col_order:
+        fields.append(QgsField(col, col_types[col]))
+
+    sink, dest_id = alg.parameterAsSink(
+        parameters,
+        output_param,
+        context,
+        fields,
+        wkb_type,
+        QgsCoordinateReferenceSystem("EPSG:4326"),
+    )
+    count = 0
+    for feat in features:
+        props = feat.get("properties") or {}
+        qf = QgsFeature(fields)
+        qf.setGeometry(_geojson_geom_to_qgs_geometry(feat.get("geometry")))
+        qf.setAttributes([props.get(col) for col in col_order])
+        sink.addFeature(qf)
+        count += 1
+    return dest_id, count
+
+
+# ---------------------------------------------------------------------------
+# 1. Load CoRE Stack Layers or Methodology Bundle
+# ---------------------------------------------------------------------------
+
 class FetchStacLayersAlgorithm(QgsProcessingAlgorithm):
-    """Fetch STAC layer(s) or a Guided Methodology Bundle directly from CoRE Stack STAC."""
+    """Load CoRE Stack layer(s) or a Guided Methodology Bundle with auto .qml styling & aliases."""
 
     BLOCK_QUERY = "BLOCK_QUERY"
     METHODOLOGY_BUNDLE = "METHODOLOGY_BUNDLE"
@@ -126,19 +236,19 @@ class FetchStacLayersAlgorithm(QgsProcessingAlgorithm):
         return "fetch_stac_layers"
 
     def displayName(self) -> str:
-        return "Load CoRE Stack STAC Layers or Methodology Bundle"
+        return "Load CoRE Stack Layers or Methodology Bundle"
 
     def group(self) -> str:
-        return "STAC Data & Methodologies"
+        return "Data & Methodologies"
 
     def groupId(self) -> str:
-        return "stac_methodologies"
+        return "data_methodologies"
 
     def shortHelpString(self) -> str:
         return (
-            "Fetches one or more CoRE Stack layers — or a complete Guided NRM Methodology Bundle "
-            "(KYL, CLART, Drought, Restoration, Soil, Socio-Env/SHRUG) — directly from the public "
-            "CoRE Stack STAC catalog, applying native QGIS .qml styles and STAC table:columns aliases."
+            "Loads one or more CoRE Stack layers — or a complete Guided NRM Methodology Bundle "
+            "(KYL, CLART, Drought, Restoration, Soil, Socio-Env/SHRUG) — applying official CoRE Stack "
+            "QGIS .qml styles, human-readable field aliases with units, and layer metadata for Inspector & Temporal use."
         )
 
     def createInstance(self):
@@ -163,7 +273,7 @@ class FetchStacLayersAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(
             QgsProcessingParameterString(
                 self.LAYER_KEYS,
-                "Explicit STAC Layer Keys (comma-separated, used if bundle is None)",
+                "Explicit Layer Keys (comma-separated, used if bundle is None)",
                 defaultValue="clart_raster,drought_frequency_vector",
                 optional=True,
             )
@@ -179,7 +289,7 @@ class FetchStacLayersAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(
             QgsProcessingParameterString(
                 self.STAC_ROOT_URL,
-                "STAC Root URL",
+                "Catalog Root URL (optional override)",
                 defaultValue=DEFAULT_STAC_ROOT_URL,
                 optional=True,
             )
@@ -211,14 +321,16 @@ class FetchStacLayersAlgorithm(QgsProcessingAlgorithm):
             assert bundle is not None
             selected_series, missing = match_bundle_to_block_series(bundle, series_list)
             if missing:
-                feedback.pushInfo(f"Bundle '{bundle.title}': {len(missing)} optional layer(s) not published in this block yet.")
+                feedback.pushInfo(
+                    f"Bundle '{bundle.title}': {len(missing)} optional layer(s) not published in this block yet."
+                )
         else:
             wanted = [k.strip() for k in layer_keys_str.split(",") if k.strip()]
             by_key = {s.layer_key: s for s in series_list}
             selected_series = [by_key[k] for k in wanted if k in by_key]
 
         if not selected_series:
-            raise QgsProcessingException("No matching STAC layers found in the selected block collection.")
+            raise QgsProcessingException("No matching CoRE Stack layers found for the selected tehsil/block.")
 
         loaded_ids: List[str] = []
         self._post_processors.clear()
@@ -244,6 +356,11 @@ class FetchStacLayersAlgorithm(QgsProcessingAlgorithm):
             else:
                 lyr = QgsVectorLayer(str(data_path), layer_title, "ogr")
 
+            if hasattr(lyr, "setCustomProperty"):
+                lyr.setCustomProperty("corestack/layer_key", ser.layer_key)
+                if ref.year and ref.year.isdigit():
+                    lyr.setCustomProperty("corestack/year", ref.year)
+
             post = StacLayerPostProcessor(
                 item=item,
                 qml_path=qml_path,
@@ -262,8 +379,697 @@ class FetchStacLayersAlgorithm(QgsProcessingAlgorithm):
         return {"LOADED_LAYERS": loaded_ids, "BLOCK": f"{block['state']}/{block['district']}/{block['block']}"}
 
 
+# ---------------------------------------------------------------------------
+# 2. Watershed Stress & Opportunity Diagnostic (NEW)
+# ---------------------------------------------------------------------------
+
+class WatershedStressDiagnosticAlgorithm(QgsProcessingAlgorithm):
+    """Join block MWS layers and classify groundwater, drought, irrigation & waterbody priorities."""
+
+    BLOCK_QUERY = "BLOCK_QUERY"
+    STAC_ROOT_URL = "STAC_ROOT_URL"
+    OUTPUT = "OUTPUT"
+
+    def __init__(self):
+        super().__init__()
+        self._post_processor: Optional[CategorizedLayerPostProcessor] = None
+
+    def name(self) -> str:
+        return "watershed_stress_diagnostic"
+
+    def displayName(self) -> str:
+        return "Watershed Stress & Opportunity Diagnostic"
+
+    def group(self) -> str:
+        return "Watershed Analysis & NRM Planning"
+
+    def groupId(self) -> str:
+        return "watershed_analysis"
+
+    def shortHelpString(self) -> str:
+        return (
+            "Evaluates every Micro-Watershed (MWS) in a tehsil/block across CoRE Stack's socio-ecological "
+            "stress rules: groundwater well-depth decline / SOGE status, multi-year drought incidence, "
+            "rainfed single-Kharif irrigation vulnerability, and seasonal surface waterbody rejuvenation "
+            "candidates. Outputs a categorized priority layer (Critical / High / Moderate / Stable) with "
+            "per-MWS NRM action recommendations."
+        )
+
+    def createInstance(self):
+        return WatershedStressDiagnosticAlgorithm()
+
+    def initAlgorithm(self, config=None):
+        self.addParameter(
+            QgsProcessingParameterString(
+                self.BLOCK_QUERY,
+                "Tehsil/Block Query (e.g. 'Masalia, Dumka')",
+                defaultValue="Masalia, Dumka",
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterString(
+                self.STAC_ROOT_URL,
+                "Catalog Root URL (optional override)",
+                defaultValue=DEFAULT_STAC_ROOT_URL,
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterFeatureSink(self.OUTPUT, "Watershed Stress & Opportunity Layer")
+        )
+
+    def processAlgorithm(self, parameters, context, feedback):
+        block_q = self.parameterAsString(parameters, self.BLOCK_QUERY, context)
+        stac_root = (self.parameterAsString(parameters, self.STAC_ROOT_URL, context) or DEFAULT_STAC_ROOT_URL).strip()
+
+        stac_index = load_stac_catalog_index()
+        registry = load_stac_metadata_registry()
+        client = CoreStackStacClient(primary_root_url=stac_root)
+        block = _resolve_block_records(block_q, stac_index, registry)[0]
+
+        _, series_list = client.fetch_block_collection(
+            block["collection_url"],
+            state=block["state"],
+            district=block["district"],
+            block=block["block"],
+            metadata_registry=registry,
+        )
+        by_key = {s.layer_key: s for s in series_list}
+
+        mws_collections: Dict[str, Dict[str, Any]] = {}
+        available = [lk for lk in _DIAGNOSTIC_LAYER_KEYS if lk in by_key]
+        if not available:
+            raise QgsProcessingException(
+                f"No diagnostic MWS layers are published for '{block['block']}' yet."
+            )
+
+        for idx, lk in enumerate(available):
+            if feedback.isCanceled():
+                break
+            try:
+                item = client.fetch_item(by_key[lk].latest_item().href)
+                if item.is_direct_loadable and not item.is_raster:
+                    path = client.download_item_data(item)
+                    mws_collections[lk] = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+            except Exception as exc:
+                feedback.pushInfo(f"Skipping optional diagnostic layer '{lk}': {exc}")
+            feedback.setProgress(int((idx + 1) * 80 / max(1, len(available))))
+
+        if not mws_collections:
+            raise QgsProcessingException("Could not fetch any MWS vector layers for watershed diagnostic.")
+
+        diag_fc, summary = evaluate_mws_stress_and_opportunities(mws_collections)
+        tiers = summary["tier_counts"]
+        feedback.pushInfo(
+            f"Diagnosed {summary['total_mws']} micro-watersheds in {block['block'].title()}: "
+            f"Critical={tiers['Critical']}, High={tiers['High']}, Moderate={tiers['Moderate']}, Stable={tiers['Stable']}."
+        )
+
+        dest_id, _ = _write_geojson_fc_to_sink(self, parameters, self.OUTPUT, context, diag_fc)
+        if hasattr(context, "willLoadLayerOnCompletion") and context.willLoadLayerOnCompletion(dest_id):
+            self._post_processor = CategorizedLayerPostProcessor(
+                category_field="priority_tier",
+                category_colors={
+                    "Critical": "#dc2626",
+                    "High": "#ea580c",
+                    "Moderate": "#eab308",
+                    "Stable": "#16a34a",
+                },
+                extra_abstract=f"CoRE Stack Watershed Stress & Opportunity Diagnostic for {block['block'].title()}.",
+            )
+            context.layerToLoadOnCompletionDetails(dest_id).setPostProcessor(self._post_processor)
+
+        feedback.setProgress(100)
+        return {
+            self.OUTPUT: dest_id,
+            "TOTAL_MWS": summary["total_mws"],
+            "SUMMARY_JSON": json.dumps(summary),
+        }
+
+
+# ---------------------------------------------------------------------------
+# 3. Trace Upstream & Downstream Watershed Network (Ridge-to-Valley) (NEW)
+# ---------------------------------------------------------------------------
+
+class TraceWatershedNetworkAlgorithm(QgsProcessingAlgorithm):
+    """Trace upstream (ridge) and downstream (valley) MWS connectivity from seed UID(s)."""
+
+    CONNECTIVITY_LAYER = "CONNECTIVITY_LAYER"
+    BLOCK_QUERY = "BLOCK_QUERY"
+    SEED_UIDS = "SEED_UIDS"
+    MAX_HOPS = "MAX_HOPS"
+    STAC_ROOT_URL = "STAC_ROOT_URL"
+    OUTPUT = "OUTPUT"
+
+    def __init__(self):
+        super().__init__()
+        self._post_processor: Optional[CategorizedLayerPostProcessor] = None
+
+    def name(self) -> str:
+        return "trace_watershed_network"
+
+    def displayName(self) -> str:
+        return "Trace Upstream & Downstream Watershed Network (Ridge-to-Valley)"
+
+    def group(self) -> str:
+        return "Watershed Analysis & NRM Planning"
+
+    def groupId(self) -> str:
+        return "watershed_analysis"
+
+    def shortHelpString(self) -> str:
+        return (
+            "Traces all upstream catchment (ridge) and downstream cascade (valley) Micro-Watersheds "
+            "from one or more seed MWS UIDs using CoRE Stack's mws_connectivity_vector hydrological graph. "
+            "Works either on an already-loaded connectivity layer or by automatically fetching the block's "
+            "connectivity layer."
+        )
+
+    def createInstance(self):
+        return TraceWatershedNetworkAlgorithm()
+
+    def initAlgorithm(self, config=None):
+        self.addParameter(
+            QgsProcessingParameterFeatureSource(
+                self.CONNECTIVITY_LAYER,
+                "Loaded MWS Connectivity Layer (optional; leave blank to fetch by Tehsil/Block)",
+                [QgsProcessing.TypeVectorPolygon],
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterString(
+                self.BLOCK_QUERY,
+                "Tehsil/Block Query (used if no Connectivity Layer provided)",
+                defaultValue="Masalia, Dumka",
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterString(
+                self.SEED_UIDS,
+                "Seed Micro-Watershed UID(s) (comma-separated)",
+                defaultValue="",
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterNumber(
+                self.MAX_HOPS,
+                "Maximum upstream/downstream hops",
+                type=QgsProcessingParameterNumber.Integer,
+                defaultValue=25,
+                minValue=1,
+                maxValue=100,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterString(
+                self.STAC_ROOT_URL,
+                "Catalog Root URL (optional override)",
+                defaultValue=DEFAULT_STAC_ROOT_URL,
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterFeatureSink(self.OUTPUT, "Ridge-to-Valley Watershed Network")
+        )
+
+    def processAlgorithm(self, parameters, context, feedback):
+        conn_source = self.parameterAsSource(parameters, self.CONNECTIVITY_LAYER, context)
+        block_q = (self.parameterAsString(parameters, self.BLOCK_QUERY, context) or "").strip()
+        seed_raw = (self.parameterAsString(parameters, self.SEED_UIDS, context) or "").strip()
+        max_hops = int(self.parameterAsInt(parameters, self.MAX_HOPS, context))
+        stac_root = (self.parameterAsString(parameters, self.STAC_ROOT_URL, context) or DEFAULT_STAC_ROOT_URL).strip()
+
+        conn_features: List[Dict[str, Any]] = []
+        if conn_source is not None:
+            field_names = [f.name() for f in conn_source.fields()]
+            wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
+            xform = (
+                QgsCoordinateTransform(conn_source.sourceCrs(), wgs84, context.transformContext())
+                if conn_source.sourceCrs().isValid() and conn_source.sourceCrs().authid() != "EPSG:4326"
+                else None
+            )
+            for feat in conn_source.getFeatures():
+                attrs = list(feat.attributes())
+                props = {field_names[i]: attrs[i] for i in range(min(len(field_names), len(attrs)))}
+                geom = QgsGeometry(feat.geometry())
+                if xform is not None and not geom.isEmpty() and hasattr(geom, "transform"):
+                    geom.transform(xform)
+                conn_features.append(
+                    {
+                        "type": "Feature",
+                        "properties": props,
+                        "geometry": _qgs_geometry_to_geojson(geom),
+                    }
+                )
+        else:
+            stac_index = load_stac_catalog_index()
+            registry = load_stac_metadata_registry()
+            client = CoreStackStacClient(primary_root_url=stac_root)
+            block = _resolve_block_records(block_q, stac_index, registry)[0]
+            _, series_list = client.fetch_block_collection(
+                block["collection_url"],
+                state=block["state"],
+                district=block["district"],
+                block=block["block"],
+                metadata_registry=registry,
+            )
+            ser = next((s for s in series_list if s.layer_key == "mws_connectivity_vector"), None)
+            if ser is None:
+                raise QgsProcessingException(
+                    f"Micro-watershed connectivity layer is not published for '{block['block']}'."
+                )
+            item = client.fetch_item(ser.latest_item().href)
+            path = client.download_item_data(item)
+            fc = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+            conn_features = fc.get("features") or []
+
+        if not conn_features:
+            raise QgsProcessingException("No MWS connectivity features available to trace.")
+
+        seed_uids = [t.strip() for t in seed_raw.replace(";", ",").split(",") if t.strip()]
+        if not seed_uids:
+            first_uid = extract_mws_uid(conn_features[0].get("properties") or {})
+            if first_uid:
+                seed_uids = [first_uid]
+                feedback.pushInfo(f"No seed UID specified; tracing from first MWS UID '{first_uid}'.")
+            else:
+                raise QgsProcessingException("Specify at least one valid seed MWS UID.")
+
+        result = trace_mws_hydrological_network(conn_features, seed_uids, max_hops=max_hops)
+        feedback.pushInfo(
+            f"Traced Ridge-to-Valley network from {seed_uids}: "
+            f"{len(result['upstream_uids'])} upstream (ridge) and {len(result['downstream_uids'])} downstream (valley) MWS."
+        )
+
+        dest_id, _ = _write_geojson_fc_to_sink(
+            self, parameters, self.OUTPUT, context, result["feature_collection"]
+        )
+        if hasattr(context, "willLoadLayerOnCompletion") and context.willLoadLayerOnCompletion(dest_id):
+            self._post_processor = CategorizedLayerPostProcessor(
+                category_field="flow_role",
+                category_colors={
+                    "Selected Watershed": "#7c3aed",
+                    "Upstream Catchment (Ridge)": "#0284c7",
+                    "Downstream Cascade (Valley)": "#ea580c",
+                },
+                extra_abstract=f"Ridge-to-Valley hydrological network traced from MWS {', '.join(seed_uids)}.",
+            )
+            context.layerToLoadOnCompletionDetails(dest_id).setPostProcessor(self._post_processor)
+
+        return {
+            self.OUTPUT: dest_id,
+            "UPSTREAM_COUNT": len(result["upstream_uids"]),
+            "DOWNSTREAM_COUNT": len(result["downstream_uids"]),
+            "SUMMARY_JSON": json.dumps(
+                {
+                    "seed_uids": result["seed_uids"],
+                    "upstream_uids": result["upstream_uids"],
+                    "downstream_uids": result["downstream_uids"],
+                }
+            ),
+        }
+
+
+# ---------------------------------------------------------------------------
+# 4. AOI / Polygon Landscape & CLART Area Breakdown (NEW)
+# ---------------------------------------------------------------------------
+
+class AoiLandscapeBreakdownAlgorithm(QgsProcessingAlgorithm):
+    """Compute hectare & percent breakdowns of all loaded CoRE Stack rasters inside any QGIS polygon layer."""
+
+    AOI_LAYER = "AOI_LAYER"
+    SELECTED_ONLY = "SELECTED_ONLY"
+    GRID_MAX_DIM = "GRID_MAX_DIM"
+    OUTPUT = "OUTPUT"
+
+    def name(self) -> str:
+        return "aoi_landscape_breakdown"
+
+    def displayName(self) -> str:
+        return "AOI / Polygon Landscape & CLART Area Breakdown"
+
+    def group(self) -> str:
+        return "Watershed Analysis & NRM Planning"
+
+    def groupId(self) -> str:
+        return "watershed_analysis"
+
+    def shortHelpString(self) -> str:
+        return (
+            "Computes hectare and percentage class breakdowns across all loaded CoRE Stack rasters "
+            "(CLART recharge/runoff classes, LULC, Terrain, Slope %, Soil Health, Tree Health) and "
+            "counts intersecting vector features inside any QGIS polygon layer (village, Gram Panchayat, "
+            "farm boundary, or scratch polygon)."
+        )
+
+    def createInstance(self):
+        return AoiLandscapeBreakdownAlgorithm()
+
+    def initAlgorithm(self, config=None):
+        self.addParameter(
+            QgsProcessingParameterVectorLayer(
+                self.AOI_LAYER,
+                "AOI Polygon Layer (Village, Gram Panchayat, Farm, or Custom Boundary)",
+                [QgsProcessing.TypeVectorPolygon],
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterBoolean(
+                self.SELECTED_ONLY,
+                "Use selected polygon features only",
+                defaultValue=False,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterNumber(
+                self.GRID_MAX_DIM,
+                "Sampling grid resolution (max cells along longer axis)",
+                type=QgsProcessingParameterNumber.Integer,
+                defaultValue=160,
+                minValue=32,
+                maxValue=512,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterFeatureSink(
+                self.OUTPUT,
+                "AOI Landscape Breakdown Table",
+                QgsProcessing.TypeVector,
+            )
+        )
+
+    def processAlgorithm(self, parameters, context, feedback):
+        aoi_layer = self.parameterAsVectorLayer(parameters, self.AOI_LAYER, context)
+        if aoi_layer is None:
+            raise QgsProcessingException("Select a valid polygon AOI layer.")
+        selected_only = bool(self.parameterAsBool(parameters, self.SELECTED_ONLY, context))
+        grid_max_dim = int(self.parameterAsInt(parameters, self.GRID_MAX_DIM, context))
+
+        summary = compute_polygon_aoi_breakdown_qgis(
+            aoi_layer,
+            selected_only=selected_only,
+            grid_max_dim=grid_max_dim,
+        )
+
+        fields = QgsFields()
+        fields.append(QgsField("layer_name", QVariant.String))
+        fields.append(QgsField("layer_key", QVariant.String))
+        fields.append(QgsField("metric_kind", QVariant.String))
+        fields.append(QgsField("class_name", QVariant.String))
+        fields.append(QgsField("class_value", QVariant.Int))
+        fields.append(QgsField("area_ha", QVariant.Double))
+        fields.append(QgsField("percent", QVariant.Double))
+        fields.append(QgsField("mean_val", QVariant.Double))
+        fields.append(QgsField("min_val", QVariant.Double))
+        fields.append(QgsField("max_val", QVariant.Double))
+        fields.append(QgsField("unit", QVariant.String))
+
+        sink, dest_id = self.parameterAsSink(
+            parameters,
+            self.OUTPUT,
+            context,
+            fields,
+            QgsWkbTypes.NoGeometry,
+            QgsCoordinateReferenceSystem("EPSG:4326"),
+        )
+
+        rows_written = 0
+        for rs in summary.get("raster_summaries") or []:
+            if rs["kind"] == "categorical":
+                for cls in rs.get("classes") or []:
+                    qf = QgsFeature(fields)
+                    qf.setAttributes(
+                        [
+                            rs["layer_name"],
+                            rs["layer_key"],
+                            "categorical",
+                            cls["class_name"],
+                            int(cls["class_value"]),
+                            float(cls["area_ha"]),
+                            float(cls["percent"]),
+                            None,
+                            None,
+                            None,
+                            "ha",
+                        ]
+                    )
+                    sink.addFeature(qf)
+                    rows_written += 1
+            else:
+                qf = QgsFeature(fields)
+                qf.setAttributes(
+                    [
+                        rs["layer_name"],
+                        rs["layer_key"],
+                        "continuous",
+                        "Summary",
+                        None,
+                        None,
+                        None,
+                        float(rs["mean"]),
+                        float(rs["min"]),
+                        float(rs["max"]),
+                        str(rs.get("unit") or ""),
+                    ]
+                )
+                sink.addFeature(qf)
+                rows_written += 1
+
+        for vs in summary.get("vector_summaries") or []:
+            qf = QgsFeature(fields)
+            qf.setAttributes(
+                [
+                    vs["layer_name"],
+                    "",
+                    "vector_count",
+                    "Intersecting Features",
+                    int(vs["intersecting_features"]),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    "features",
+                ]
+            )
+            sink.addFeature(qf)
+            rows_written += 1
+
+        feedback.pushInfo(
+            f"Computed AOI breakdown for '{summary['aoi_name']}' ({summary['area_ha']:,.1f} ha): "
+            f"{len(summary['raster_summaries'])} raster(s), {len(summary['vector_summaries'])} vector(s), {rows_written} table row(s)."
+        )
+        return {
+            self.OUTPUT: dest_id,
+            "AREA_HA": summary["area_ha"],
+            "SUMMARY_JSON": json.dumps(summary),
+            "SUMMARY_HTML": render_aoi_breakdown_html(summary),
+        }
+
+
+# ---------------------------------------------------------------------------
+# 5. NRM Intervention Site Suitability Mapper (NEW)
+# ---------------------------------------------------------------------------
+
+class NrmSiteSuitabilityAlgorithm(QgsProcessingAlgorithm):
+    """Map candidate sites for Check Dams, Percolation Tanks, Farm Ponds, or Contour Trenches."""
+
+    PRESET = "PRESET"
+    EXTENT = "EXTENT"
+    GRID_DIM = "GRID_DIM"
+    OUTPUT = "OUTPUT"
+
+    def __init__(self):
+        super().__init__()
+        self._post_processor: Optional[CategorizedLayerPostProcessor] = None
+
+    def name(self) -> str:
+        return "nrm_site_suitability"
+
+    def displayName(self) -> str:
+        return "NRM Intervention Site Suitability Mapper"
+
+    def group(self) -> str:
+        return "Watershed Analysis & NRM Planning"
+
+    def groupId(self) -> str:
+        return "watershed_analysis"
+
+    def shortHelpString(self) -> str:
+        return (
+            "Evaluates loaded CoRE Stack rasters (CLART, Slope %, LULC, Stream Order, Drainage Distance, "
+            "Natural Depressions) to map High Priority and Moderate Priority candidate zones for NRM "
+            "interventions: Check Dams, Percolation Tanks, Farm Ponds, or Contour Trenches & Commons Restoration. "
+            "Automatically excludes Built-up land and existing Perennial Water."
+        )
+
+    def createInstance(self):
+        return NrmSiteSuitabilityAlgorithm()
+
+    def initAlgorithm(self, config=None):
+        self.addParameter(
+            QgsProcessingParameterEnum(
+                self.PRESET,
+                "NRM Intervention Preset",
+                options=_SUITABILITY_PRESET_LABELS,
+                defaultValue=0,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterExtent(
+                self.EXTENT,
+                "Analysis Extent (optional; defaults to loaded CoRE Stack raster extent)",
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterNumber(
+                self.GRID_DIM,
+                "Evaluation grid resolution (cells along longer axis)",
+                type=QgsProcessingParameterNumber.Integer,
+                defaultValue=90,
+                minValue=20,
+                maxValue=300,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterFeatureSink(self.OUTPUT, "NRM Candidate Suitability Zones")
+        )
+
+    def processAlgorithm(self, parameters, context, feedback):
+        preset_idx = int(self.parameterAsEnum(parameters, self.PRESET, context))
+        preset_id = (
+            _SUITABILITY_PRESET_IDS[preset_idx]
+            if 0 <= preset_idx < len(_SUITABILITY_PRESET_IDS)
+            else _SUITABILITY_PRESET_IDS[0]
+        )
+        grid_dim = int(self.parameterAsInt(parameters, self.GRID_DIM, context))
+
+        project = context.project() if (context is not None and hasattr(context, "project") and context.project()) else QgsProject.instance()
+        wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
+
+        matched_rasters: Dict[str, Any] = {}
+        used_layers: List[str] = []
+        valid_keys = (
+            "clart_raster",
+            "slope_percentage_raster",
+            "land_use_land_cover_raster",
+            "stream_order_raster",
+            "distance_to_upstream_drainage_line_raster",
+            "natural_depressions_raster",
+        )
+        for lyr in (project.mapLayers().values() if hasattr(project, "mapLayers") else ()):
+            if not isinstance(lyr, QgsRasterLayer):
+                continue
+            ckey = lyr.customProperty("corestack/layer_key", "") if hasattr(lyr, "customProperty") else ""
+            lkey = infer_corestack_layer_key(lyr.name(), custom_key=str(ckey or ""))
+            if lkey in valid_keys and lkey not in matched_rasters:
+                matched_rasters[lkey] = lyr
+                used_layers.append(lyr.name())
+
+        if not matched_rasters:
+            raise QgsProcessingException(
+                "Load at least CLART (and optionally Slope %, LULC, or Stream Order) for your watershed first."
+            )
+
+        extent_wgs84: Optional[QgsRectangle] = None
+        if hasattr(self, "parameterAsExtent"):
+            try:
+                ext = self.parameterAsExtent(parameters, self.EXTENT, context, wgs84)
+                if ext is not None and not ext.isEmpty() and ext.width() > 0 and ext.height() > 0:
+                    extent_wgs84 = ext
+            except Exception:
+                extent_wgs84 = None
+
+        if extent_wgs84 is None:
+            ref_lyr = next(iter(matched_rasters.values()))
+            ref_ext = ref_lyr.extent()
+            ref_crs = ref_lyr.crs() if hasattr(ref_lyr, "crs") else wgs84
+            if ref_crs is not None and ref_crs.isValid() and ref_crs.authid() != "EPSG:4326":
+                ref_ext = QgsCoordinateTransform(ref_crs, wgs84, project).transformBoundingBox(ref_ext)
+            extent_wgs84 = ref_ext
+
+        width_deg = max(1e-6, extent_wgs84.width())
+        height_deg = max(1e-6, extent_wgs84.height())
+        aspect = width_deg / height_deg
+        cols = grid_dim if aspect >= 1.0 else max(20, int(round(grid_dim * aspect)))
+        rows = max(20, int(round(grid_dim / aspect))) if aspect >= 1.0 else grid_dim
+
+        grids = {
+            lkey: _sample_raster_grid_for_extent(lyr, extent_wgs84, cols, rows)
+            for lkey, lyr in matched_rasters.items()
+        }
+        score_grid, counts = compute_nrm_suitability_grid(preset_id, grids)
+        dx = width_deg / float(cols)
+        dy = height_deg / float(rows)
+        cell_ha = round(
+            _approx_pixel_area_ha(dx, dy, (extent_wgs84.yMinimum() + extent_wgs84.yMaximum()) / 2.0),
+            3,
+        )
+
+        feats: List[Dict[str, Any]] = []
+        for r in range(rows):
+            y1 = extent_wgs84.yMaximum() - r * dy
+            y0 = y1 - dy
+            for c in range(cols):
+                tier = score_grid[r][c]
+                if tier <= 0:
+                    continue
+                x0 = extent_wgs84.xMinimum() + c * dx
+                x1 = x0 + dx
+                feats.append(
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "suitability": "High Priority" if tier == 2 else "Moderate Priority",
+                            "tier": tier,
+                            "preset": preset_id,
+                            "cell_ha": cell_ha,
+                        },
+                        "geometry": {
+                            "type": "Polygon",
+                            "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]],
+                        },
+                    }
+                )
+
+        high_ha = round(counts["high"] * cell_ha, 2)
+        mod_ha = round(counts["moderate"] * cell_ha, 2)
+        preset_meta = NRM_SUITABILITY_PRESETS.get(preset_id, {"title": preset_id, "criteria": ""})
+        feedback.pushInfo(
+            f"{preset_meta['title']}: High Priority={high_ha:,.1f} ha, Moderate={mod_ha:,.1f} ha "
+            f"(evaluated from {', '.join(used_layers)})."
+        )
+
+        dest_id, _ = _write_geojson_fc_to_sink(
+            self, parameters, self.OUTPUT, context, {"type": "FeatureCollection", "features": feats}
+        )
+        if hasattr(context, "willLoadLayerOnCompletion") and context.willLoadLayerOnCompletion(dest_id):
+            self._post_processor = CategorizedLayerPostProcessor(
+                category_field="suitability",
+                category_colors={"High Priority": "#15803d", "Moderate Priority": "#f59e0b"},
+                extra_abstract=f"{preset_meta['title']} — Criteria: {preset_meta.get('criteria', '')}",
+            )
+            context.layerToLoadOnCompletionDetails(dest_id).setPostProcessor(self._post_processor)
+
+        return {
+            self.OUTPUT: dest_id,
+            "HIGH_HA": high_ha,
+            "MODERATE_HA": mod_ha,
+            "CANDIDATE_CELLS": len(feats),
+            "USED_LAYERS": used_layers,
+        }
+
+
+# ---------------------------------------------------------------------------
+# 6. Multi-Tehsil Micro-Watershed Merge & Indicator Join
+# ---------------------------------------------------------------------------
+
 class MergeDedupMwsAlgorithm(QgsProcessingAlgorithm):
-    """Merge multi-tehsil, multi-layer MWS STAC vectors with automatic uid/mws_id deduplication."""
+    """Merge multi-tehsil, multi-layer MWS vectors with automatic uid/mws_id deduplication."""
 
     BLOCK_QUERIES = "BLOCK_QUERIES"
     LAYER_KEYS = "LAYER_KEYS"
@@ -279,20 +1085,20 @@ class MergeDedupMwsAlgorithm(QgsProcessingAlgorithm):
         return "merge_dedup_mws"
 
     def displayName(self) -> str:
-        return "Multi-Tehsil MWS Deduplicated Merge & Indicator Join (STAC)"
+        return "Multi-Tehsil Micro-Watershed Merge & Indicator Join"
 
     def group(self) -> str:
-        return "STAC Data & Methodologies"
+        return "Watershed Analysis & NRM Planning"
 
     def groupId(self) -> str:
-        return "stac_methodologies"
+        return "watershed_analysis"
 
     def shortHelpString(self) -> str:
         return (
-            "Fetches one or more MWS-level vector STAC layers across multiple adjacent tehsils/blocks "
+            "Fetches one or more MWS-level vector layers across multiple adjacent tehsils/blocks "
             "(semicolon-separated, e.g. 'Masalia, Dumka; Ranishwar, Dumka'), automatically deduplicates "
             "overlapping micro-watersheds by unique uid/mws_id, joins indicator columns cleanly, and "
-            "enriches every MWS with OLC, DIGIPIN, and CS-MWS handles."
+            "optionally enriches every MWS with location codes."
         )
 
     def createInstance(self):
@@ -309,7 +1115,7 @@ class MergeDedupMwsAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(
             QgsProcessingParameterString(
                 self.LAYER_KEYS,
-                "MWS STAC Vector Layer Keys (comma-separated)",
+                "MWS Vector Layer Keys (comma-separated)",
                 defaultValue="drought_frequency_vector,cropping_intensity_vector",
             )
         )
@@ -323,7 +1129,7 @@ class MergeDedupMwsAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(
             QgsProcessingParameterString(
                 self.STAC_ROOT_URL,
-                "STAC Root URL",
+                "Catalog Root URL (optional override)",
                 defaultValue=DEFAULT_STAC_ROOT_URL,
                 optional=True,
             )
@@ -343,7 +1149,6 @@ class MergeDedupMwsAlgorithm(QgsProcessingAlgorithm):
         layer_keys = [k.strip() for k in keys_str.split(",") if k.strip()]
 
         named_fcs: List[Tuple[str, str, Dict[str, Any]]] = []
-        collected_table_cols: List[Dict[str, Any]] = []
         for b in blocks:
             _, series_list = client.fetch_block_collection(
                 b["collection_url"],
@@ -363,10 +1168,9 @@ class MergeDedupMwsAlgorithm(QgsProcessingAlgorithm):
                 path = client.download_item_data(item)
                 fc = json.loads(path.read_text(encoding="utf-8", errors="replace"))
                 named_fcs.append((tehsil_label, lk, fc))
-                collected_table_cols.extend(item.table_columns)
 
         if not named_fcs:
-            raise QgsProcessingException("No MWS vector STAC layers could be downloaded for the selected blocks.")
+            raise QgsProcessingException("No MWS vector layers could be downloaded for the selected blocks.")
 
         merged_fc, stats = merge_and_deduplicate_mws_collections(named_fcs, enrich_codes=enrich_codes)
         feedback.pushInfo(
@@ -374,34 +1178,7 @@ class MergeDedupMwsAlgorithm(QgsProcessingAlgorithm):
             f"(removed {stats['duplicates_removed']} cross-tehsil duplicates)."
         )
 
-        # Infer schema across merged features
-        col_order: List[str] = []
-        col_types: Dict[str, Any] = {}
-        for feat in merged_fc["features"]:
-            for k, v in (feat.get("properties") or {}).items():
-                if k not in col_types:
-                    col_order.append(k)
-                    col_types[k] = _qvariant_for_value(v)
-
-        fields = QgsFields()
-        for col in col_order:
-            fields.append(QgsField(col, col_types[col]))
-
-        sink, dest_id = self.parameterAsSink(
-            parameters,
-            self.OUTPUT,
-            context,
-            fields,
-            QgsWkbTypes.Polygon,
-            QgsCoordinateReferenceSystem("EPSG:4326"),
-        )
-        for feat in merged_fc["features"]:
-            props = feat.get("properties") or {}
-            qfeat = QgsFeature(fields)
-            qfeat.setGeometry(_geojson_geom_to_qgs_geometry(feat.get("geometry")))
-            qfeat.setAttributes([props.get(col) for col in col_order])
-            sink.addFeature(qfeat)
-
+        dest_id, _ = _write_geojson_fc_to_sink(self, parameters, self.OUTPUT, context, merged_fc)
         if hasattr(context, "willLoadLayerOnCompletion") and context.willLoadLayerOnCompletion(dest_id):
             self._post_processor = StacLayerPostProcessor(
                 layer_key=layer_keys[0],
@@ -412,8 +1189,12 @@ class MergeDedupMwsAlgorithm(QgsProcessingAlgorithm):
         return {self.OUTPUT: dest_id, "UNIQUE_MWS": stats["unique_mws"], "DUPLICATES_REMOVED": stats["duplicates_removed"]}
 
 
+# ---------------------------------------------------------------------------
+# 7. Sample CoRE Stack Layers at Points / Polygons
+# ---------------------------------------------------------------------------
+
 class BatchStacDossierAlgorithm(QgsProcessingAlgorithm):
-    """Enrich any user point/polygon layer with OLC/DIGIPIN/CS-* handles + sampled STAC attributes."""
+    """Sample enclosing CoRE Stack block vector layers at every feature of a point/polygon layer."""
 
     INPUT = "INPUT"
     LAYER_KEYS = "LAYER_KEYS"
@@ -424,19 +1205,18 @@ class BatchStacDossierAlgorithm(QgsProcessingAlgorithm):
         return "batch_stac_dossier"
 
     def displayName(self) -> str:
-        return "Batch Point / Polygon STAC Dossier & Spatial Join"
+        return "Sample CoRE Stack Layers at Points / Polygons"
 
     def group(self) -> str:
-        return "STAC Data & Methodologies"
+        return "Data & Methodologies"
 
     def groupId(self) -> str:
-        return "stac_methodologies"
+        return "data_methodologies"
 
     def shortHelpString(self) -> str:
         return (
-            "Resolves every feature in the input layer to its OLC, DIGIPIN, CS-* handle, and "
-            "enclosing CoRE Stack STAC block, then samples the chosen STAC vector layers directly "
-            "from public STAC to produce an enriched GIS layer."
+            "Samples chosen CoRE Stack vector layers at every feature of an input point or polygon "
+            "layer and appends the enclosing watershed/admin attributes alongside location codes."
         )
 
     def createInstance(self):
@@ -451,19 +1231,19 @@ class BatchStacDossierAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(
             QgsProcessingParameterString(
                 self.LAYER_KEYS,
-                "STAC Vector Layer Keys to Sample (comma-separated)",
+                "CoRE Stack Vector Layer Keys to Sample (comma-separated)",
                 defaultValue="admin_boundaries_vector,drought_frequency_vector",
             )
         )
         self.addParameter(
             QgsProcessingParameterString(
                 self.STAC_ROOT_URL,
-                "STAC Root URL",
+                "Catalog Root URL (optional override)",
                 defaultValue=DEFAULT_STAC_ROOT_URL,
                 optional=True,
             )
         )
-        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, "STAC-Enriched Layer"))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, "CoRE Stack Sampled Layer"))
 
     def processAlgorithm(self, parameters, context, feedback):
         source = self.parameterAsSource(parameters, self.INPUT, context)
@@ -482,7 +1262,6 @@ class BatchStacDossierAlgorithm(QgsProcessingAlgorithm):
             else None
         )
 
-        # First pass: collect features, compute location codes, cache STAC block GeoJSONs
         block_layer_cache: Dict[Tuple[str, str], Dict[str, Any]] = {}
         enriched_rows: List[Tuple[QgsFeature, Dict[str, Any]]] = []
         extra_col_order: List[str] = ["stac_block", "olc", "digipin", "cs_handle"]
@@ -577,8 +1356,12 @@ class BatchStacDossierAlgorithm(QgsProcessingAlgorithm):
         return {self.OUTPUT: dest_id}
 
 
+# ---------------------------------------------------------------------------
+# 8. Socio-Environmental & Welfare Choropleth Synthesis
+# ---------------------------------------------------------------------------
+
 class ShrugSocioEnvSynthesisAlgorithm(QgsProcessingAlgorithm):
-    """Fetch socio-environmental / SHRUG STAC vector layers & synthesize extensive/intensive rollups."""
+    """Fetch socio-environmental / SHRUG vector layers & synthesize extensive/intensive rollups."""
 
     BLOCK_QUERY = "BLOCK_QUERY"
     LAYER_KEY = "LAYER_KEY"
@@ -586,13 +1369,13 @@ class ShrugSocioEnvSynthesisAlgorithm(QgsProcessingAlgorithm):
     OUTPUT = "OUTPUT"
 
     _SOCIO_OPTIONS = [
-        ("auto", "Auto-select best published Socio-Env / SHRUG STAC layer in block"),
-        ("shrug_pm25_vector", "SHRUG PM2.5 Air Pollution (when published in STAC)"),
-        ("shrug_rwi_vector", "SHRUG Relative Wealth & Population 2021 (when published in STAC)"),
-        ("shrug_viirs_nightlights_vector", "SHRUG VIIRS Night Lights (when published in STAC)"),
-        ("shrug_vcf_forest_vector", "SHRUG MODIS VCF Tree Cover (when published in STAC)"),
-        ("shrug_secc_consumption_vector", "SHRUG SECC Consumption & Poverty (when published in STAC)"),
-        ("shrug_economic_census_vector", "SHRUG Economic Census 2013 (when published in STAC)"),
+        ("auto", "Auto-select best published Socio-Env / SHRUG layer in block"),
+        ("shrug_pm25_vector", "SHRUG PM2.5 Air Pollution (when published)"),
+        ("shrug_rwi_vector", "SHRUG Relative Wealth & Population 2021 (when published)"),
+        ("shrug_viirs_nightlights_vector", "SHRUG VIIRS Night Lights (when published)"),
+        ("shrug_vcf_forest_vector", "SHRUG MODIS VCF Tree Cover (when published)"),
+        ("shrug_secc_consumption_vector", "SHRUG SECC Consumption & Poverty (when published)"),
+        ("shrug_economic_census_vector", "SHRUG Economic Census 2013 (when published)"),
         ("antyodaya_2020_vector", "Mission Antyodaya 2020"),
         ("facilities_proximity_vector", "Facilities Proximity"),
         ("livestocks_vector", "Livestock Census"),
@@ -606,20 +1389,19 @@ class ShrugSocioEnvSynthesisAlgorithm(QgsProcessingAlgorithm):
         return "socio_env_stac_synthesis"
 
     def displayName(self) -> str:
-        return "SHRUG & Socio-Environmental STAC Choropleth & Rollup"
+        return "Socio-Environmental & Welfare Choropleth Synthesis"
 
     def group(self) -> str:
-        return "STAC Data & Methodologies"
+        return "Data & Methodologies"
 
     def groupId(self) -> str:
-        return "stac_methodologies"
+        return "data_methodologies"
 
     def shortHelpString(self) -> str:
         return (
-            "Fetches socio-environmental STAC vector layers (published SHRUG v2.2 STAC layers, "
-            "Mission Antyodaya, Facilities Proximity, or Livestock Census) directly from STAC, "
-            "computes extensive sums vs population/area-weighted intensive means using STAC unit "
-            "metadata, and outputs a choropleth-styled QGIS layer."
+            "Fetches socio-environmental layers (SHRUG v2.2 layers, Mission Antyodaya, Facilities "
+            "Proximity, or Livestock Census), computes extensive sums vs population/area-weighted "
+            "intensive means using unit metadata, and outputs a choropleth-styled QGIS layer."
         )
 
     def createInstance(self):
@@ -634,7 +1416,7 @@ class ShrugSocioEnvSynthesisAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(
             QgsProcessingParameterEnum(
                 self.LAYER_KEY,
-                "Socio-Environmental / SHRUG STAC Layer",
+                "Socio-Environmental / Welfare Layer",
                 options=[lbl for _, lbl in self._SOCIO_OPTIONS],
                 defaultValue=0,
             )
@@ -642,7 +1424,7 @@ class ShrugSocioEnvSynthesisAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(
             QgsProcessingParameterString(
                 self.STAC_ROOT_URL,
-                "STAC Root URL",
+                "Catalog Root URL (optional override)",
                 defaultValue=DEFAULT_STAC_ROOT_URL,
                 optional=True,
             )
@@ -680,7 +1462,7 @@ class ShrugSocioEnvSynthesisAlgorithm(QgsProcessingAlgorithm):
 
         if target_ser is None:
             raise QgsProcessingException(
-                f"Layer '{chosen_key}' is not yet published in STAC for {block['block']}. "
+                f"Layer '{chosen_key}' is not yet published for {block['block']}. "
                 f"Available socio-env layers: {[k for k, _ in self._SOCIO_OPTIONS[1:] if k in by_key]}"
             )
 
@@ -690,39 +1472,11 @@ class ShrugSocioEnvSynthesisAlgorithm(QgsProcessingAlgorithm):
         features = fc.get("features") or []
         rollup = synthesize_socio_env_rollup(features, column_registry=registry.get("columns"))
         feedback.pushInfo(
-            f"Synthesized {rollup['feature_count']} features from STAC '{target_ser.layer_key}' "
+            f"Synthesized {rollup['feature_count']} features from '{target_ser.layer_key}' "
             f"(weight={rollup['weight_field']}, {len(rollup['indicators'])} numeric indicators)."
         )
 
-        col_order: List[str] = []
-        col_types: Dict[str, Any] = {}
-        for feat in features:
-            for k, v in (feat.get("properties") or {}).items():
-                if isinstance(v, (dict, list)):
-                    continue
-                if k not in col_types:
-                    col_order.append(k)
-                    col_types[k] = _qvariant_for_value(v)
-
-        fields = QgsFields()
-        for col in col_order:
-            fields.append(QgsField(col, col_types[col]))
-
-        sink, dest_id = self.parameterAsSink(
-            parameters,
-            self.OUTPUT,
-            context,
-            fields,
-            QgsWkbTypes.Polygon,
-            QgsCoordinateReferenceSystem("EPSG:4326"),
-        )
-        for feat in features:
-            props = feat.get("properties") or {}
-            qf = QgsFeature(fields)
-            qf.setGeometry(_geojson_geom_to_qgs_geometry(feat.get("geometry")))
-            qf.setAttributes([props.get(c) for c in col_order])
-            sink.addFeature(qf)
-
+        dest_id, _ = _write_geojson_fc_to_sink(self, parameters, self.OUTPUT, context, fc)
         if hasattr(context, "willLoadLayerOnCompletion") and context.willLoadLayerOnCompletion(dest_id):
             self._post_processor = StacLayerPostProcessor(
                 item=item,
@@ -733,6 +1487,10 @@ class ShrugSocioEnvSynthesisAlgorithm(QgsProcessingAlgorithm):
 
         return {self.OUTPUT: dest_id, "SUMMARY_JSON": json.dumps(rollup)}
 
+
+# ---------------------------------------------------------------------------
+# 9. Enrich Vector Layer with Location Codes (Utility)
+# ---------------------------------------------------------------------------
 
 class EnrichLocationCodesAlgorithm(QgsProcessingAlgorithm):
     """Offline pure-Python enrichment adding olc, digipin, and CS-* entity handle columns."""
@@ -747,17 +1505,17 @@ class EnrichLocationCodesAlgorithm(QgsProcessingAlgorithm):
         return "enrich_location_codes"
 
     def displayName(self) -> str:
-        return "Enrich Vector Layer with CoRE Stack Handles, OLC & DIGIPIN"
+        return "Enrich Vector Layer with Location Codes"
 
     def group(self) -> str:
-        return "Location Codes & Spatial Indexing"
+        return "Utilities"
 
     def groupId(self) -> str:
-        return "location_codes"
+        return "utilities"
 
     def shortHelpString(self) -> str:
         return (
-            "100% offline enrichment that appends Open Location Code (olc), India Post DIGIPIN "
+            "Offline enrichment utility that appends Open Location Code (olc), India Post DIGIPIN "
             "(digipin), and CoRE Stack entity handle (cs_handle, e.g. CS-MWS:<uid>@<OLC>) to every "
             "feature in a QGIS vector layer."
         )
