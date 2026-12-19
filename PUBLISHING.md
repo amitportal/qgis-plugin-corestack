@@ -1,27 +1,27 @@
 # Publishing & Sharing CoRE Stack Explorer for QGIS
 
-**CoRE Stack Explorer (`v0.4.2`)** has been submitted to the official [QGIS Plugins Portal (`https://plugins.qgis.org/plugins/corestack_qgis`)](https://plugins.qgis.org/plugins/corestack_qgis) (**pending initial moderator approval**), and is already immediately installable via a 1-click GitHub Release ZIP and a live auto-updating QGIS Plugin Repository XML.
+**CoRE Stack Explorer (`v0.4.2`)** is available on the official [QGIS Plugins Portal (`https://plugins.qgis.org/plugins/corestack_qgis`)](https://plugins.qgis.org/plugins/corestack_qgis) (installable directly from QGIS Plugin Manager by searching for **CoRE Stack Explorer**), and is also available via the GitHub Release ZIP and auto-updating QGIS Plugin Repository XML.
 
 ---
 
 ## 1. Public Portal, Download & Auto-Updating Repository Links
 
-- **Official QGIS Plugins Portal (Submitted — Pending Moderator Approval):**
+- **Official QGIS Plugins Portal:**
   `https://plugins.qgis.org/plugins/corestack_qgis`
-- **Direct 1-Click ZIP Download (Latest Release — Live Now):**
+- **Direct 1-Click ZIP Download (Latest Release):**
   `https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.2.zip`
-- **Live Auto-Updating QGIS Plugin Repository XML URL (Live Now):**
+- **Auto-Updating QGIS Plugin Repository XML URL (Optional):**
   `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml`
 - **Public Source & Release Page:**
   `https://github.com/amitportal/qgis-plugin-corestack`
 
-While official QGIS Plugins Portal moderation is pending, anyone can paste the Repository XML URL into **QGIS → Plugins → Manage and Install Plugins… → Settings → Plugin Repositories → Add…** to browse, install, and automatically receive future updates right inside QGIS Plugin Manager.
+Users can install **CoRE Stack Explorer** directly via **QGIS → Plugins → Manage and Install Plugins… → All**, download the release ZIP, or optionally add the custom Repository XML URL under **Settings → Plugin Repositories → Add…**.
 
 ---
 
 ## 2. Official QGIS Plugins Portal Status (`plugins.qgis.org`)
 
-`qgis-corestack-0.4.2.zip` has already been uploaded to [`https://plugins.qgis.org/plugins/corestack_qgis`](https://plugins.qgis.org/plugins/corestack_qgis) (**pending moderator approval**) and passes every official portal compliance check (`corestack_qgis/` top-level folder, valid UTF-8 `metadata.txt`, `LICENSE`, `< 64 KB` `icon.png`, zero `__pycache__`, zero Bandit/Flake8/Qt6 issues, normalized `0644` permissions). Once a QGIS portal moderator approves the initial listing (typically 1–3 days), **CoRE Stack Explorer** will appear automatically in every QGIS user's default Plugin Manager without needing to add any custom repository URL.
+`qgis-corestack-0.4.2.zip` is published at [`https://plugins.qgis.org/plugins/corestack_qgis`](https://plugins.qgis.org/plugins/corestack_qgis) and passes every official portal compliance check (`corestack_qgis/` top-level folder, valid UTF-8 `metadata.txt`, `LICENSE`, `< 64 KB` `icon.png`, zero `__pycache__`, zero Bandit/Flake8/Qt6 issues, normalized `0644` permissions). **CoRE Stack Explorer** can be installed directly from QGIS's default Plugin Manager without adding any custom repository URL.
 
 For publishing future versions to `plugins.qgis.org`:
 

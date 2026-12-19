@@ -883,7 +883,7 @@ def main() -> None:
     dpr_sections.append(
         "<hr/><p style='font-size:12px;color:#64748b;'>Generated with <b>CoRE Stack Explorer for QGIS (v0.4.2)</b> "
         "(<a href='https://github.com/amitportal/qgis-plugin-corestack'>github.com/amitportal/qgis-plugin-corestack</a> · "
-        "QGIS Plugins Portal: <a href='https://plugins.qgis.org/plugins/corestack_qgis'>plugins.qgis.org/plugins/corestack_qgis</a> [pending approval] · "
+        "QGIS Plugins Portal: <a href='https://plugins.qgis.org/plugins/corestack_qgis'>plugins.qgis.org/plugins/corestack_qgis</a> · "
         "Datasets: CC-BY-4.0 / CC-BY-SA-4.0 · Primary community data governed by respective village Gram Sabhas).</p></body></html>"
     )
     dpr_html_path = SAMPLES_DIR / "masalia_watershed_dpr_report.html"

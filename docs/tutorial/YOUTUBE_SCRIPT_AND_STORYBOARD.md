@@ -53,9 +53,9 @@
   > "What does it look like when an entire Indian tehsil breathes across monsoon storms, surface runoff, groundwater recharge, village ponds, flowing rivers, and eight years of crop cycles — all live inside QGIS? Today we're exploring **CoRE Stack Explorer for QGIS**, a zero-dependency open-source plugin bringing 720+ blocks and 70+ CoRE Stack socio-ecological layers straight into QGIS 3.28+ and QGIS 4."
 
 ### Scene 2 — 1-Click Installation in QGIS (0:30 – 1:00)
-- **Visual:** Install overlay (`https://plugins.qgis.org/plugins/corestack_qgis` pending approval · auto-updating repo XML · GitHub Release ZIP) + toolbar zoom-in from `01_explorer_overview.png`.
+- **Visual:** Install overlay (`https://plugins.qgis.org/plugins/corestack_qgis` · QGIS Plugin Manager search · GitHub Release ZIP) + toolbar zoom-in from `01_explorer_overview.png`.
 - **Narration:**
-  > "Install takes thirty seconds: look for **CoRE Stack Explorer** on the official QGIS Plugins Portal (pending initial approval), add our auto-updating repository XML in QGIS Plugin Manager, or download the release ZIP from GitHub. Zero local server and zero `pip` packages needed."
+  > "Install takes thirty seconds: search for **CoRE Stack Explorer** right inside QGIS under Plugins, grab it from the official QGIS Plugins Portal, or download the release ZIP from GitHub. Zero local server and zero `pip` packages needed."
 
 ### Scene 3 — Discovering Landscapes, 6 Guided Bundles & Zero-Duplicate Downloads (1:00 – 1:35)
 - **Visual:** `01_explorer_overview.png` -> Pre-Flight Bundle Download Manifest -> `02_styled_watershed_layers.png`.

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://plugins.qgis.org/plugins/corestack_qgis"><strong>QGIS Plugins Portal (Pending Approval)</strong></a> ·
+  <a href="https://plugins.qgis.org/plugins/corestack_qgis"><strong>QGIS Plugins Portal</strong></a> ·
   <a href="https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.2.zip"><strong>Download v0.4.2 ZIP</strong></a> ·
   <a href="docs/tutorial/TUTORIAL.md"><strong>Illustrated Tutorial</strong></a> ·
   <a href="docs/samples/masalia_watershed_dpr_report.html"><strong>Sample DPR Report</strong></a> ·
@@ -159,19 +159,18 @@ Every planning output below was generated directly by **CoRE Stack Explorer (`v0
 
 ## Quick Download & Installation
 
-### Official QGIS Plugins Portal (Submitted — Pending Moderator Approval)
-- **Portal Listing:** [`https://plugins.qgis.org/plugins/corestack_qgis`](https://plugins.qgis.org/plugins/corestack_qgis) *(uploaded & pending initial QGIS portal moderator approval — passes all portal checks with 0 Bandit security issues, 0 Flake8 warnings, and 0 Qt6 findings; once approved, installable directly from QGIS's default Plugin Manager with zero repository setup).*
+### Option 1 — Install Directly Inside QGIS (Recommended)
+1. Open QGIS (`3.28+` or `4.x`) and go to **Plugins → Manage and Install Plugins… → All**.
+2. Search for **CoRE Stack Explorer** and click **Install Plugin**.
 
-### Option 1 — Auto-Updating Custom QGIS Plugin Repository (Live Now, Recommended While Pending Approval)
-1. Open QGIS → **Plugins → Manage and Install Plugins… → Settings**.
-2. Click **Add…** under **Plugin Repositories**:
-   - **Name:** `CoRE Stack Official Repository`
-   - **URL:** `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml`
-3. Search for **CoRE Stack Explorer** in the **All** tab and click **Install Plugin**.
+### Option 2 — Official QGIS Plugins Portal
+- **Portal Listing:** [`https://plugins.qgis.org/plugins/corestack_qgis`](https://plugins.qgis.org/plugins/corestack_qgis)
 
-### Option 2 — Direct 1-Click ZIP Download (Live Now)
+### Option 3 — Direct ZIP Download (GitHub Release)
 - **Latest Release ZIP:** [`qgis-corestack-0.4.2.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.2.zip)
 - In QGIS: **Plugins → Manage and Install Plugins… → Install from ZIP** → select `qgis-corestack-0.4.2.zip` → **Install Plugin**.
+
+*(Optional custom repository XML: `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml` via **Plugins → Manage and Install Plugins… → Settings → Plugin Repositories → Add…**.)*
 
 ### Complete Guides, Video Storyboard & Brand Assets
 - **Complete Illustrated Practitioner Tutorial (10 clean single-focus time-series/hydrology GIF/MP4 animations + 8 workflow clips + 26 high-res plates):** [docs/tutorial/TUTORIAL.md](docs/tutorial/TUTORIAL.md) (and standalone [docs/tutorial/TUTORIAL.html](docs/tutorial/TUTORIAL.html))

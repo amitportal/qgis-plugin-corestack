@@ -12,9 +12,9 @@ All **26 Full-HD screenshots & clean time-series plates**, **18 animated GIF / F
 
 ## Quick Links
 
-- **Official QGIS Plugins Portal (Pending Moderator Approval):** [`https://plugins.qgis.org/plugins/corestack_qgis`](https://plugins.qgis.org/plugins/corestack_qgis)
-- **Direct Plugin Download (`.zip` — Live Now):** [`qgis-corestack-0.4.2.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.2.zip)
-- **Auto-Updating QGIS Plugin Repository URL (Live Now):** `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml`
+- **Official QGIS Plugins Portal:** [`https://plugins.qgis.org/plugins/corestack_qgis`](https://plugins.qgis.org/plugins/corestack_qgis)
+- **Direct Plugin Download (`.zip`):** [`qgis-corestack-0.4.2.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.2.zip)
+- **Auto-Updating QGIS Plugin Repository URL (Optional):** `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml`
 - **Source Repository & Issue Tracker:** [amitportal/qgis-plugin-corestack](https://github.com/amitportal/qgis-plugin-corestack)
 - **Real Exported Masalia Planning Samples:** [HTML DPR Report](../samples/masalia_watershed_dpr_report.html) · [67-MWS Stress CSV](../samples/masalia_mws_stress_and_opportunity_scores.csv) · [5-Model NRM Suitability CSV](../samples/masalia_nrm_suitability_summary.csv) · [A4 Print Map PDF](../samples/masalia_gram_sabha_watershed_plan_a4.pdf)
 - **License:** GNU AGPL-3.0-or-later (Author: Amit Kumar, `k.a.m.i.t@protonmail.com`) · Datasets: CC-BY-4.0 / CC-BY-SA-4.0
@@ -23,18 +23,18 @@ All **26 Full-HD screenshots & clean time-series plates**, **18 animated GIF / F
 
 ## 1. Installing CoRE Stack Explorer in QGIS (3 Easy Options)
 
-> **Official QGIS Plugins Portal:** **CoRE Stack Explorer** has been submitted to [`https://plugins.qgis.org/plugins/corestack_qgis`](https://plugins.qgis.org/plugins/corestack_qgis) (**pending initial moderator approval**). Once approved, you will be able to search for **CoRE Stack Explorer** directly in QGIS's built-in Plugin Manager with zero extra setup. In the meantime, use either live option below:
+### Option A — Install Directly from QGIS Plugin Manager (Recommended)
+1. Open QGIS (`3.28+` or `4.x`) and go to **Plugins → Manage and Install Plugins… → All**.
+2. Search for **CoRE Stack Explorer** and click **Install Plugin**.
 
-### Option A — Auto-Updating Custom Plugin Repository (Live Now, Recommended)
-1. Open QGIS (`3.28+` or `4.x`) and go to **Plugins → Manage and Install Plugins… → Settings**.
-2. Under **Plugin Repositories**, click **Add…**:
-   - **Name:** `CoRE Stack Official Repository`
-   - **URL:** `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml`
-3. Switch to the **All** tab, search for **CoRE Stack Explorer**, and click **Install Plugin**. Future releases will appear automatically inside QGIS Plugin Manager.
+### Option B — Official QGIS Plugins Portal
+Download from [`https://plugins.qgis.org/plugins/corestack_qgis`](https://plugins.qgis.org/plugins/corestack_qgis) and install in QGIS via **Plugins → Manage and Install Plugins… → Install from ZIP**.
 
-### Option B — Direct 1-Click ZIP Install (Live Now)
+### Option C — Direct 1-Click ZIP Install (GitHub Release)
 1. Download [`qgis-corestack-0.4.2.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.2.zip).
 2. In QGIS, open **Plugins → Manage and Install Plugins… → Install from ZIP**, choose the downloaded file, and click **Install Plugin**.
+
+*(Optional custom repository XML: `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml` via **Settings → Plugin Repositories → Add…**.)*
 
 Once installed, two icons appear on your QGIS toolbar:
 - **CoRE Stack Explorer** (opens the 4-tab scrollable dock panel).
