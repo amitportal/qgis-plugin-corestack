@@ -3,7 +3,7 @@ name=CoRE Stack Explorer
 qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
 description=CoRE Stack Explorer for QGIS: Live Animated Water Flow (Streams, Rivers, Canals, Raindrop traces, DEM terrain corridors, Click-any-MWS Inflow/Outflow gates & downstream destination, 14-Day Fortnightly Water Balance time-series, and Seasonal Waterbodies Kharif-Rabi-Zaid fill/dry animation), live CoRE Stack Inspector, zero-duplicate auto-styled layers, auto-updating live STAC discovery, Interactive Indicator Explorer, Watershed Stress Diagnostics, AOI/CLART Zonal Breakdown, NRM & Custom Suitability, Print Layouts, and 10 Processing algorithms.
-version=0.4.1
+version=0.4.2
 author=Amit Kumar
 email=k.a.m.i.t@protonmail.com
 
@@ -20,7 +20,11 @@ icon=icons/icon.png
 experimental=False
 deprecated=False
 server=False
-changelog=0.4.1:
+changelog=0.4.2:
+  - Fixed Terrain Flow (DEM) simulation error calling missing canvas_extent_wgs84() instead of canvas_wgs84_bbox()
+  - Promoted Drainage Lines directly into CoRE Stack -> Water Flow & Hydrology above opaque polygon layers when clicking Streams+Rivers+Canals so the full Strahler-ordered animated drainage flow network is immediately visible alongside Rivers and Canals
+  - Scoped loaded DEM and Drainage Lines lookup to the active block and excluded synthetic analytic overlay layers so switching blocks never shadows or mixes another block's hydrology
+0.4.1:
   - Fixed TypeError ('ParsedCoordinate' object is not subscriptable) when triggering Raindrop Flow from CoRE Stack Inspector, entering lat/lon in Analyze & Plan, or running Simulate Water Flow with START_POINT
   - Replaced deprecated QGIS 3.40+/4.x QgsTemplatedLineSymbolLayerBase.setPlacement() with setPlacements() and QgsLayoutItemLabel.setFont() with QgsTextFormat.setTextFormat() for zero QGIS 4 deprecation warnings
 0.4.0:

@@ -43,7 +43,7 @@ MIRROR_STAC_ROOT_URL = (
     "https://spatio-temporal-asset-catalog.s3.ap-south-1.amazonaws.com/"
     "CorestackCatalogs_merged_collection/catalog.json"
 )
-USER_AGENT = "CoREStack-QGIS-Plugin/0.4.1 (+https://core-stack.org)"
+USER_AGENT = "CoREStack-QGIS-Plugin/0.4.2 (+https://core-stack.org)"
 
 _YEAR_SUFFIX_RE = re.compile(r"^(?P<base>.+?)_(?P<year>(?:19|20)\d{2})(?:_(?P<year2>(?:19|20)\d{2}))?$")
 _DUP_EPSG_RE = re.compile(r"^(?:EPSG:)+(\d+)$", re.IGNORECASE)

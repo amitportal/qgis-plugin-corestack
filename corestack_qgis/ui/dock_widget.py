@@ -1503,7 +1503,7 @@ class CoreStackDockWidget(QDockWidget):
 
         def _done(res_dict):
             summary_lines: List[str] = []
-            dem_lyr = find_best_loaded_dem_layer()
+            dem_lyr = find_best_loaded_dem_layer(scope_id=scope_id)
 
             if res_dict.get("drain") is not None:
                 d_item, p_d, d_ser = res_dict["drain"]
@@ -1513,19 +1513,19 @@ class CoreStackDockWidget(QDockWidget):
                     qml_path=None,
                     layer_key="drainage_lines_vector",
                     theme=d_ser.theme,
-                    group_label=f"{blk['block'].replace('_', ' ').title()} — Water Flow",
+                    group_label="Water Flow & Hydrology",
                     scope_id=scope_id,
                 )
                 d_lyr = added.get("layer")
             else:
-                d_lyr = find_best_loaded_drainage_layer()
+                d_lyr = find_best_loaded_drainage_layer(scope_id=scope_id)
 
             if d_lyr is not None:
                 st = apply_drainage_flow_arrows_style(d_lyr)
-                self._plugin._reveal_layer_in_tree(d_lyr)
+                self._plugin.promote_layer_to_flow_group(d_lyr)
                 summary_lines.append(
                     f"<li><b>Drainage Streams:</b> {html_lib.escape(d_lyr.name())} "
-                    f"({st['classes']}-tier Strahler directional arrows)</li>"
+                    f"({st['classes']}-tier Strahler directional arrows — placed in <i>Water Flow &amp; Hydrology</i> above polygons)</li>"
                 )
 
             if res_dict.get("river_fc") and res_dict["river_fc"].get("features"):
@@ -1863,10 +1863,11 @@ class CoreStackDockWidget(QDockWidget):
             return
 
         lat, lon = coord
-        dem_lyr = find_best_loaded_dem_layer()
-        drain_lyr = find_best_loaded_drainage_layer()
         blk = (self._last_inspect_result or {}).get("enclosing_block") or self._active_block
-        scope_id = f"{blk['state']}/{blk['district']}/{blk['block']}" if blk else "custom_region"
+        scope_id = f"{blk['state']}/{blk['district']}/{blk['block']}" if blk else ""
+        dem_lyr = find_best_loaded_dem_layer(scope_id=scope_id) or (find_best_loaded_dem_layer() if not blk else None)
+        drain_lyr = find_best_loaded_drainage_layer(scope_id=scope_id) or (find_best_loaded_drainage_layer() if not blk else None)
+        scope_id = scope_id or "custom_region"
 
         # Fast path: user already has DEM and/or Drainage loaded (works in ANY region on Earth!)
         if dem_lyr is not None or drain_lyr is not None or blk is None:
@@ -1945,12 +1946,13 @@ class CoreStackDockWidget(QDockWidget):
 
     def _on_simulate_terrain_flow(self):
         """Simulate regional D8 surface flow direction arrows, valley runoff corridors, and ponding sinks."""
-        dem_lyr = find_best_loaded_dem_layer()
         blk = self._active_block or (self._last_inspect_result or {}).get("enclosing_block")
-        scope_id = f"{blk['state']}/{blk['district']}/{blk['block']}" if blk else "custom_dem"
+        scope_id = f"{blk['state']}/{blk['district']}/{blk['block']}" if blk else ""
+        dem_lyr = find_best_loaded_dem_layer(scope_id=scope_id) or (find_best_loaded_dem_layer() if not blk else None)
+        scope_id = scope_id or "custom_dem"
 
         def _run_sim(target_dem: QgsRasterLayer):
-            ext = self._plugin.canvas_extent_wgs84()
+            ext = self._plugin.canvas_wgs84_bbox()
             if ext is None or (ext[2] - ext[0]) <= 1e-4 or (ext[3] - ext[1]) <= 1e-4:
                 d_ext = target_dem.extent()
                 rect = d_ext

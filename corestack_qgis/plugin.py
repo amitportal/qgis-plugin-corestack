@@ -394,6 +394,38 @@ class CoreStackQgisPlugin:
                 except Exception as exc:
                     _LOG.debug("Could not reveal layer node: %s", exc)
 
+    def promote_layer_to_flow_group(self, layer, *, group_name: str = "Water Flow & Hydrology") -> None:
+        """Place an animated flow layer at the top of CoRE Stack -> Water Flow & Hydrology above polygons."""
+        project = QgsProject.instance()
+        root = project.layerTreeRoot() if hasattr(project, "layerTreeRoot") else None
+        if root is None or layer is None or not hasattr(root, "findLayer"):
+            return
+        top = root.findGroup("CoRE Stack") or root.insertGroup(0, "CoRE Stack")
+        flow_grp = top.findGroup(group_name) or top.insertGroup(0, group_name)
+        node = root.findLayer(layer.id())
+        if node is None:
+            return
+        try:
+            parent = node.parent() if hasattr(node, "parent") else None
+            if hasattr(node, "clone") and hasattr(flow_grp, "insertChildNode"):
+                cloned = node.clone()
+                flow_grp.insertChildNode(0, cloned)
+                if parent is not None and hasattr(parent, "removeChildNode"):
+                    parent.removeChildNode(node)
+                    if hasattr(parent, "children") and not parent.children() and hasattr(parent, "parent"):
+                        grand = parent.parent()
+                        if grand is flow_grp and hasattr(grand, "removeChildNode"):
+                            grand.removeChildNode(parent)
+                node = cloned
+            if hasattr(node, "setItemVisibilityChecked"):
+                node.setItemVisibilityChecked(True)
+            if hasattr(flow_grp, "setItemVisibilityChecked"):
+                flow_grp.setItemVisibilityChecked(True)
+            if hasattr(top, "setItemVisibilityChecked"):
+                top.setItemVisibilityChecked(True)
+        except Exception as exc:
+            _LOG.debug("Could not promote flow layer in tree: %s", exc)
+
     def _ensure_layer_group(self, group_label: str, theme: str):
         project = QgsProject.instance()
         root = project.layerTreeRoot()

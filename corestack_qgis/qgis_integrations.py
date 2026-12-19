@@ -1018,11 +1018,17 @@ def create_watershed_print_layout(
 # Water Flow Visualization, Raindrop Tracing & Regional DEM Runoff Simulation
 # ---------------------------------------------------------------------------
 
-def find_best_loaded_dem_layer(project: Optional[QgsProject] = None) -> Optional[QgsRasterLayer]:
-    """Return a loaded CoRE Stack DEM or any user-loaded elevation/DEM raster in QGIS."""
+def find_best_loaded_dem_layer(
+    project: Optional[QgsProject] = None,
+    *,
+    scope_id: str = "",
+) -> Optional[QgsRasterLayer]:
+    """Return a loaded CoRE Stack DEM (matching scope_id when given) or any user-loaded elevation raster."""
     proj = project or QgsProject.instance()
     if not hasattr(proj, "mapLayers"):
         return None
+    exact_corestack: Optional[QgsRasterLayer] = None
+    any_corestack: Optional[QgsRasterLayer] = None
     fallback: Optional[QgsRasterLayer] = None
     dem_tokens = ("dem", "elev", "srtm", "alos", "cartodem", "aster", "dtm", "fabdem", "copernicus_dem")
     for lyr in proj.mapLayers().values():
@@ -1032,19 +1038,30 @@ def find_best_loaded_dem_layer(project: Optional[QgsProject] = None) -> Optional
         if prov in ("wms", "xyz"):
             continue
         ckey = str(lyr.customProperty("corestack/layer_key", "") or "") if hasattr(lyr, "customProperty") else ""
+        cscope = str(lyr.customProperty("corestack/scope_id", "") or "") if hasattr(lyr, "customProperty") else ""
         if ckey == "dem_raster":
-            return lyr
+            if scope_id and cscope == scope_id:
+                exact_corestack = lyr
+            elif not scope_id or not cscope:
+                any_corestack = any_corestack or lyr
+            continue
         lname = lyr.name().lower()
         if any(tok in lname for tok in dem_tokens) and "slope" not in lname and "depression" not in lname:
             fallback = fallback or lyr
-    return fallback
+    return exact_corestack or any_corestack or (None if scope_id else fallback)
 
 
-def find_best_loaded_drainage_layer(project: Optional[QgsProject] = None) -> Optional[QgsVectorLayer]:
-    """Return a loaded CoRE Stack Drainage Lines layer or any user stream/river LineString layer."""
+def find_best_loaded_drainage_layer(
+    project: Optional[QgsProject] = None,
+    *,
+    scope_id: str = "",
+) -> Optional[QgsVectorLayer]:
+    """Return a loaded CoRE Stack Drainage Lines layer (matching scope_id when given) or external stream layer."""
     proj = project or QgsProject.instance()
     if not hasattr(proj, "mapLayers"):
         return None
+    exact_corestack: Optional[QgsVectorLayer] = None
+    any_corestack: Optional[QgsVectorLayer] = None
     fallback: Optional[QgsVectorLayer] = None
     stream_tokens = ("drain", "stream", "river", "nala", "canal", "channel", "hydro")
     for lyr in proj.mapLayers().values():
@@ -1053,13 +1070,22 @@ def find_best_loaded_drainage_layer(project: Optional[QgsProject] = None) -> Opt
         gtype = lyr.geometryType() if hasattr(lyr, "geometryType") else QgsWkbTypes.GeometryType.PolygonGeometry
         if gtype != QgsWkbTypes.GeometryType.LineGeometry:
             continue
+        # Never mistake synthetic analytic output layers (MWS snippets, raindrop path, rivers/canals overlay) for full Drainage Lines
+        analytic = str(lyr.customProperty("corestack/analytic_id", "") or "") if hasattr(lyr, "customProperty") else ""
+        if analytic:
+            continue
         ckey = str(lyr.customProperty("corestack/layer_key", "") or "") if hasattr(lyr, "customProperty") else ""
+        cscope = str(lyr.customProperty("corestack/scope_id", "") or "") if hasattr(lyr, "customProperty") else ""
         if ckey == "drainage_lines_vector":
-            return lyr
+            if scope_id and cscope == scope_id:
+                exact_corestack = lyr
+            elif not scope_id or not cscope:
+                any_corestack = any_corestack or lyr
+            continue
         lname = lyr.name().lower()
         if any(tok in lname for tok in stream_tokens) and "water flow path" not in lname and "terrain water flow" not in lname:
             fallback = fallback or lyr
-    return fallback
+    return exact_corestack or any_corestack or (None if scope_id else fallback)
 
 
 def _extract_vector_layer_features_wgs84(layer: QgsVectorLayer) -> List[Dict[str, Any]]:
@@ -1135,11 +1161,12 @@ def run_raindrop_and_stream_flow_trace_qgis(
     window_pad_deg: float = 0.08,
 ) -> Dict[str, Any]:
     """Trace overland DEM runoff + directed drainage channel path + upstream tributaries from (lat, lon)."""
+    sc_filter = scope_id if "/" in str(scope_id or "") else ""
     if dem_layer is None:
-        dem_layer = find_best_loaded_dem_layer()
+        dem_layer = find_best_loaded_dem_layer(scope_id=sc_filter) or find_best_loaded_dem_layer()
     drain_features: List[Dict[str, Any]] = list((drainage_fc or {}).get("features") or [])
     if not drain_features:
-        loaded_drain = find_best_loaded_drainage_layer()
+        loaded_drain = find_best_loaded_drainage_layer(scope_id=sc_filter) or find_best_loaded_drainage_layer()
         if loaded_drain is not None:
             drain_features = _extract_vector_layer_features_wgs84(loaded_drain)
 
@@ -1423,12 +1450,13 @@ def build_oriented_channel_layer_qgis(
     scope_id: str = "map",
 ) -> Tuple[QgsVectorLayer, Dict[str, Any]]:
     """Orient River or Canal polylines downhill and load them with animated directional flow styling."""
+    sc_filter = scope_id if "/" in str(scope_id or "") else ""
     if dem_layer is None:
-        dem_layer = find_best_loaded_dem_layer()
+        dem_layer = find_best_loaded_dem_layer(scope_id=sc_filter) or find_best_loaded_dem_layer()
     dem_fn = _make_dem_point_sampler(dem_layer) if dem_layer is not None else None
     ref_feats = (reference_drainage_fc or {}).get("features") or None
     if ref_feats is None:
-        d_lyr = find_best_loaded_drainage_layer()
+        d_lyr = find_best_loaded_drainage_layer(scope_id=sc_filter) or find_best_loaded_drainage_layer()
         if d_lyr is not None:
             ref_feats = _extract_vector_layer_features_wgs84(d_lyr)
 
@@ -1467,13 +1495,14 @@ def run_mws_inflow_outflow_qgis(
     scope_id: str = "map",
 ) -> Dict[str, Any]:
     """Visualize how water enters a clicked MWS, moves inside it, and exits to downstream MWS/rivers."""
+    sc_filter = scope_id if "/" in str(scope_id or "") else ""
     if dem_layer is None:
-        dem_layer = find_best_loaded_dem_layer()
+        dem_layer = find_best_loaded_dem_layer(scope_id=sc_filter) or find_best_loaded_dem_layer()
     dem_fn = _make_dem_point_sampler(dem_layer) if dem_layer is not None else None
 
     drain_feats = list((drainage_fc or {}).get("features") or [])
     if not drain_feats:
-        d_lyr = find_best_loaded_drainage_layer()
+        d_lyr = find_best_loaded_drainage_layer(scope_id=sc_filter) or find_best_loaded_drainage_layer()
         if d_lyr is not None:
             drain_feats = _extract_vector_layer_features_wgs84(d_lyr)
 

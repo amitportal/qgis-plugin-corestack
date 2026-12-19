@@ -2091,6 +2091,28 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
                     violations.append(f"{rel}:{node.lineno}: E741 ambiguous variable name 'l'")
         self.assertEqual(violations, [], "Portal security/Qt6/Flake8 violations:\n" + "\n".join(violations))
 
+    def test_dock_plugin_attribute_references_exist(self):
+        """Ensure every self._plugin.<attr> reference in dock_widget.py exists on CoreStackQgisPlugin."""
+        plugin_tree = ast.parse((ROOT / "corestack_qgis" / "plugin.py").read_text(encoding="utf-8"))
+        cls = next(
+            n for n in plugin_tree.body if isinstance(n, ast.ClassDef) and n.name == "CoreStackQgisPlugin"
+        )
+        defined = {n.name for n in cls.body if isinstance(n, ast.FunctionDef)}
+        for node in ast.walk(cls):
+            if isinstance(node, ast.Assign):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Attribute) and isinstance(tgt.value, ast.Name) and tgt.value.id == "self":
+                        defined.add(tgt.attr)
+            elif isinstance(node, ast.AnnAssign):
+                tgt = node.target
+                if isinstance(tgt, ast.Attribute) and isinstance(tgt.value, ast.Name) and tgt.value.id == "self":
+                    defined.add(tgt.attr)
+
+        dock_src = (ROOT / "corestack_qgis" / "ui" / "dock_widget.py").read_text(encoding="utf-8")
+        used = sorted(set(re.findall(r"self\._plugin\.([A-Za-z_][A-Za-z0-9_]*)", dock_src)))
+        missing = [u for u in used if u not in defined]
+        self.assertEqual(missing, [], f"dock_widget.py references undefined plugin attributes: {missing}")
+
 
 if __name__ == "__main__":
     unittest.main()
