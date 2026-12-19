@@ -1418,7 +1418,7 @@ class CoreStackDockWidget(QDockWidget):
             coord_part, uid_part = [p.strip() for p in raw.split("|", 1)]
         parsed = parse_coordinate(coord_part)
         if parsed is not None:
-            return (float(parsed[0]), float(parsed[1])), uid_part
+            return (float(parsed.lat), float(parsed.lon)), uid_part
         return None, raw
 
     def _on_style_stream_flow_arrows(self):

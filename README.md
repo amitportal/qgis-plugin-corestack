@@ -4,7 +4,7 @@
   <img src="assets/brand/corestack_logo.svg" alt="CoRE Stack Logo" width="110" />
 </p>
 
-**CoRE Stack Explorer (`v0.4.0`)** is a zero-dependency PyQGIS plugin for **[CoRE Stack](https://core-stack.org/)** — built for NGOs, watershed planners, Gram Sabhas, researchers, and GIS practitioners to **discover, click-to-inspect, animate, interpret, and analyze** CoRE Stack's open socio-ecological layers and Natural Resource Management (NRM) methodologies directly inside **QGIS 3.28+ and QGIS 4.x**.
+**CoRE Stack Explorer (`v0.4.1`)** is a zero-dependency PyQGIS plugin for **[CoRE Stack](https://core-stack.org/)** — built for NGOs, watershed planners, Gram Sabhas, researchers, and GIS practitioners to **discover, click-to-inspect, animate, interpret, and analyze** CoRE Stack's open socio-ecological layers and Natural Resource Management (NRM) methodologies directly inside **QGIS 3.28+ and QGIS 4.x**.
 
 No local backend server, no cloned CoRE Stack repository, and no external `pip` packages are required — public catalogs, official `.qml` styles, and schemas are fetched transparently under the hood (with live STAC API auto-discovery and automatic mirror failover).
 
@@ -20,8 +20,8 @@ No local backend server, no cloned CoRE Stack repository, and no external `pip` 
 3. Search for **CoRE Stack Explorer** in the **All** tab and click **Install Plugin**.
 
 ### Option 2 — Direct 1-Click ZIP Download
-- **Latest Release ZIP:** [`qgis-corestack-0.4.0.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.0.zip)
-- In QGIS: **Plugins → Manage and Install Plugins… → Install from ZIP** → select `qgis-corestack-0.4.0.zip` → **Install Plugin**.
+- **Latest Release ZIP:** [`qgis-corestack-0.4.1.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.1.zip)
+- In QGIS: **Plugins → Manage and Install Plugins… → Install from ZIP** → select `qgis-corestack-0.4.1.zip` → **Install Plugin**.
 
 ### Illustrated Live Tutorial & Video Walkthrough
 - **Complete Step-by-Step Guide (with live Windows QGIS 4.2.3 screenshots & animated clips):** [docs/tutorial/TUTORIAL.md](docs/tutorial/TUTORIAL.md) (and standalone [docs/tutorial/TUTORIAL.html](docs/tutorial/TUTORIAL.html))
@@ -31,7 +31,7 @@ No local backend server, no cloned CoRE Stack repository, and no external `pip` 
 
 ---
 
-## Key Capabilities (`v0.4.0`)
+## Key Capabilities (`v0.4.1`)
 
 ### 1. Zero Duplicate Layers, Transparent Downloads & Scrollable Ergonomics
 - **Zero Duplicate Layers & Zero Redundant Downloads:** Live `[✓ On Map]` and `[● Cached]` badges prevent re-downloading cached layers or adding duplicate copies to your QGIS Layer Tree (with an explicit **Force reload** toggle when needed).

@@ -1803,7 +1803,7 @@ class SimulateWaterFlowAlgorithm(QgsProcessingAlgorithm):
             parsed = parse_coordinate(start_raw)
             if parsed is None:
                 raise QgsProcessingException(f"Invalid START_POINT coordinate: '{start_raw}'. Expected 'lat, lon'.")
-            lat, lon = float(parsed[0]), float(parsed[1])
+            lat, lon = float(parsed.lat), float(parsed.lon)
             feats_out: List[Dict[str, Any]] = []
             seed_lon, seed_lat = lon, lat
             if dem_layer is not None:

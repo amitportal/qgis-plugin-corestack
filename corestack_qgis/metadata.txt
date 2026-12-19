@@ -3,7 +3,7 @@ name=CoRE Stack Explorer
 qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
 description=CoRE Stack Explorer for QGIS: Live Animated Water Flow (Streams, Rivers, Canals, Raindrop traces, DEM terrain corridors, Click-any-MWS Inflow/Outflow gates & downstream destination, 14-Day Fortnightly Water Balance time-series, and Seasonal Waterbodies Kharif-Rabi-Zaid fill/dry animation), live CoRE Stack Inspector, zero-duplicate auto-styled layers, auto-updating live STAC discovery, Interactive Indicator Explorer, Watershed Stress Diagnostics, AOI/CLART Zonal Breakdown, NRM & Custom Suitability, Print Layouts, and 10 Processing algorithms.
-version=0.4.0
+version=0.4.1
 author=Amit Kumar
 email=k.a.m.i.t@protonmail.com
 
@@ -20,7 +20,10 @@ icon=icons/icon.png
 experimental=False
 deprecated=False
 server=False
-changelog=0.4.0:
+changelog=0.4.1:
+  - Fixed TypeError ('ParsedCoordinate' object is not subscriptable) when triggering Raindrop Flow from CoRE Stack Inspector, entering lat/lon in Analyze & Plan, or running Simulate Water Flow with START_POINT
+  - Replaced deprecated QGIS 3.40+/4.x QgsTemplatedLineSymbolLayerBase.setPlacement() with setPlacements() and QgsLayoutItemLabel.setFont() with QgsTextFormat.setTextFormat() for zero QGIS 4 deprecation warnings
+0.4.0:
   - Added crash-proof native PyQGIS Live Water Flow Animation engine (QgsMarkerLineSymbolLayer offset-along-line animation + Play/Pause/Scrub/Speed transport bar) animating moving arrowheads and water droplets across Drainage Lines, Rivers, Canals, Raindrop traces, MWS Inflow/Outflow channels, and DEM terrain runoff corridors in QGIS 3.28+ (Qt5) and QGIS 4.x (Qt6)
   - Added Click-any-Micro-Watershed Inflow and Outflow analyzer (accessible from CoRE Stack Inspector and Analyze & Plan) showing immediate upstream feeding MWS, exact inflow entry gates vs Headwater Ridge classification, internal streams/rivers/canals, outflow exit pour points, and receiving downstream MWS cascades
   - Added automatic downhill orientation and animated directional flow styling for CoRE Stack Rivers (royal blue) and Irrigation Canals (violet), plus STAC URL sanitization fixing CoRE Stack river_vector GeoServer URLs containing stray spaces

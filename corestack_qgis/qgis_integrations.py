@@ -914,13 +914,23 @@ def create_watershed_print_layout(
             except Exception as exc:
                 _LOG.debug("Print layout logo item skipped: %s", exc)
 
-    # 3. Title & Subtitle Banner (Qt5 + Qt6 safe bold font)
+    def _apply_label_font(lbl_item, font_obj: QFont, size_pt: float) -> None:
+        text_fmt_cls = getattr(_qgis_core, "QgsTextFormat", None)
+        if text_fmt_cls is not None and hasattr(lbl_item, "setTextFormat"):
+            fmt = text_fmt_cls()
+            fmt.setFont(font_obj)
+            fmt.setSize(float(size_pt))
+            lbl_item.setTextFormat(fmt)
+        elif hasattr(lbl_item, "setFont"):
+            lbl_item.setFont(font_obj)
+
+    # 3. Title & Subtitle Banner (Qt5 + Qt6 safe bold font via QgsTextFormat)
     title_lbl = QgsLayoutItemLabel(layout)
     title_lbl.setText(f"{title}" + (f" — {subtitle}" if subtitle else ""))
     title_font = QFont("Sans Serif", 14)
     if hasattr(title_font, "setBold"):
         title_font.setBold(True)
-    title_lbl.setFont(title_font)
+    _apply_label_font(title_lbl, title_font, 14.0)
     title_lbl.attemptMove(QgsLayoutPoint(logo_offset_x, 8, mm))
     title_lbl.attemptResize(QgsLayoutSize(287 - logo_offset_x, 13, mm))
     layout.addLayoutItem(title_lbl)
@@ -942,7 +952,7 @@ def create_watershed_print_layout(
     callout_text = "\n".join(summary_lines or ("Generated with CoRE Stack Explorer for QGIS",))
     callout = QgsLayoutItemLabel(layout)
     callout.setText(callout_text)
-    callout.setFont(QFont("Sans Serif", 8))
+    _apply_label_font(callout, QFont("Sans Serif", 8), 8.0)
     callout.attemptMove(QgsLayoutPoint(220, 134, mm))
     callout.attemptResize(QgsLayoutSize(68, 52, mm))
     if hasattr(callout, "setBackgroundEnabled"):
@@ -990,7 +1000,7 @@ def create_watershed_print_layout(
     # 7. Attribution Footer
     footer = QgsLayoutItemLabel(layout)
     footer.setText("Source: CoRE Stack (https://core-stack.org) · CC-BY-4.0 / CC-BY-SA-4.0 · Respect Gram Sabha community governance")
-    footer.setFont(QFont("Sans Serif", 7))
+    _apply_label_font(footer, QFont("Sans Serif", 7), 7.0)
     footer.attemptMove(QgsLayoutPoint(110, 196, mm))
     footer.attemptResize(QgsLayoutSize(178, 8, mm))
     layout.addLayoutItem(footer)

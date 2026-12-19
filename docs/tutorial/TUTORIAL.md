@@ -4,7 +4,7 @@
   <img src="../../assets/brand/corestack_logo.svg" alt="CoRE Stack Logo" width="96" />
 </p>
 
-**CoRE Stack Explorer (`v0.4.0`)** brings India's open socio-ecological, hydrological, and watershed planning datasets from [CoRE Stack](https://core-stack.org/) directly into **QGIS 3.28+ and QGIS 4.x** — with zero local backend required, official CoRE Stack `.qml` styling, zero duplicate layers or redundant downloads, an interactive **CoRE Stack Inspector**, live animated water flow & hydrological time-series (streams, rivers, canals, MWS inflow/outflow, 14-day water balance, and waterbodies fill/dry cycles), built-in watershed planning analytics, and automatic support for newly published STAC layers.
+**CoRE Stack Explorer (`v0.4.1`)** brings India's open socio-ecological, hydrological, and watershed planning datasets from [CoRE Stack](https://core-stack.org/) directly into **QGIS 3.28+ and QGIS 4.x** — with zero local backend required, official CoRE Stack `.qml` styling, zero duplicate layers or redundant downloads, an interactive **CoRE Stack Inspector**, live animated water flow & hydrological time-series (streams, rivers, canals, MWS inflow/outflow, 14-day water balance, and waterbodies fill/dry cycles), built-in watershed planning analytics, and automatic support for newly published STAC layers.
 
 All screenshots and animated walkthrough clips below were captured live on **QGIS 4.2.3 (Windows)** using real open datasets for **Masalia Block, Dumka District, Jharkhand**.
 
@@ -12,7 +12,7 @@ All screenshots and animated walkthrough clips below were captured live on **QGI
 
 ## Quick Links
 
-- **Direct Plugin Download (`.zip`):** [`qgis-corestack-0.4.0.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.0.zip)
+- **Direct Plugin Download (`.zip`):** [`qgis-corestack-0.4.1.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.1.zip)
 - **Auto-Updating QGIS Plugin Repository URL:** `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml`
 - **Source Repository & Issue Tracker:** [amitportal/qgis-plugin-corestack](https://github.com/amitportal/qgis-plugin-corestack)
 - **License:** GNU AGPL-3.0-or-later (Author: Amit Kumar, `k.a.m.i.t@protonmail.com`) · Datasets: CC-BY-4.0 / CC-BY-SA-4.0
@@ -29,7 +29,7 @@ All screenshots and animated walkthrough clips below were captured live on **QGI
 3. Switch to the **All** tab, search for **CoRE Stack Explorer**, and click **Install Plugin**. Future releases will appear automatically inside QGIS Plugin Manager.
 
 ### Option B — Direct 1-Click ZIP Install
-1. Download [`qgis-corestack-0.4.0.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.0.zip).
+1. Download [`qgis-corestack-0.4.1.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.1.zip).
 2. In QGIS, open **Plugins → Manage and Install Plugins… → Install from ZIP**, choose the downloaded file, and click **Install Plugin**.
 
 Once installed, two icons appear on your QGIS toolbar:

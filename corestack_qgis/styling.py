@@ -80,7 +80,12 @@ def make_directional_arrow_line_symbol(
                 ml.setSubSymbol(arrow_sub)
             if hasattr(ml, "setInterval"):
                 ml.setInterval(float(interval_mm))
-            if hasattr(ml, "setPlacement"):
+            if hasattr(ml, "setPlacements"):
+                if p_interval is not None and p_center is not None:
+                    ml.setPlacements(p_interval | p_center)
+                elif p_center is not None:
+                    ml.setPlacements(p_center)
+            elif hasattr(ml, "setPlacement"):
                 if p_interval is not None and p_center is not None:
                     ml.setPlacement(p_interval | p_center)
                 elif p_center is not None:
@@ -106,7 +111,9 @@ def make_directional_arrow_line_symbol(
                     ml_dot.setInterval(float(interval_mm))
                 if hasattr(ml_dot, "setOffsetAlongLine"):
                     ml_dot.setOffsetAlongLine(float(interval_mm) * 0.5)
-                if hasattr(ml_dot, "setPlacement") and p_interval is not None:
+                if hasattr(ml_dot, "setPlacements") and p_interval is not None:
+                    ml_dot.setPlacements(p_interval)
+                elif hasattr(ml_dot, "setPlacement") and p_interval is not None:
                     ml_dot.setPlacement(p_interval)
                 sym.appendSymbolLayer(ml_dot)
         except Exception as exc:

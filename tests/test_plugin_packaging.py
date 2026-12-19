@@ -1867,6 +1867,30 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             self.assertGreater(len(flow_sink.features), 5)
             self.assertIn("terrain_surface_flow", flow_res["SUMMARY_JSON"])
 
+            # Verify START_POINT Raindrop mode in SimulateWaterFlowAlgorithm & dock._parse_trace_input()
+            # (regression guard against ParsedCoordinate subscript TypeError)
+            raindrop_sink = _FakeSink()
+            raindrop_res = algs["simulate_water_flow"].processAlgorithm(
+                {"DEM_LAYER": r_dem, "START_POINT": "24.20, 87.10", "GRID_DIM": 24, "OUTPUT": raindrop_sink},
+                ctx,
+                fb,
+            )
+            self.assertGreaterEqual(len(raindrop_sink.features), 1)
+            self.assertIn("raindrop_trace", raindrop_res["SUMMARY_JSON"])
+
+            plugin.dock.trace_uid_input.setText("24.16500, 87.17500 | 12_315140")
+            parsed_pt, parsed_uid = plugin.dock._parse_trace_input()
+            self.assertEqual(parsed_pt, (24.165, 87.175))
+            self.assertEqual(parsed_uid, "12_315140")
+            plugin.dock.trace_uid_input.setText("24.16500, 87.17500")
+            parsed_pt2, parsed_uid2 = plugin.dock._parse_trace_input()
+            self.assertEqual(parsed_pt2, (24.165, 87.175))
+            self.assertEqual(parsed_uid2, "")
+            plugin.dock.trace_uid_input.setText("12_347489")
+            parsed_pt3, parsed_uid3 = plugin.dock._parse_trace_input()
+            self.assertIsNone(parsed_pt3)
+            self.assertEqual(parsed_uid3, "12_347489")
+
             from corestack_qgis.qgis_integrations import (
                 render_water_flow_trace_html,
                 run_raindrop_and_stream_flow_trace_qgis,
