@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CoRE Stack Explorer for QGIS (v0.4.2) — Complete Practitioner Tutorial</title>
+  <title>CoRE Stack Explorer for QGIS (v0.4.2) — Complete Practitioner Tutorial &amp; Time-Series Animation Showcase</title>
   <style>
     :root {
       --teal: #0f4c5c;
@@ -29,7 +29,7 @@
       border-bottom: 4px solid #d97706;
     }
     .hero {
-      max-width: 1060px;
+      max-width: 1080px;
       margin: 0 auto;
       display: flex;
       align-items: center;
@@ -45,7 +45,7 @@
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
     }
     .hero h1 { margin: 0 0 6px; font-size: 2rem; line-height: 1.2; }
-    .hero p { margin: 0 0 14px; color: #e2e8f0; max-width: 720px; }
+    .hero p { margin: 0 0 14px; color: #e2e8f0; max-width: 760px; }
     .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
     .btn {
       display: inline-block;
@@ -58,7 +58,7 @@
     .btn-primary { background: #ffffff; color: var(--teal); }
     .btn-secondary { background: rgba(255,255,255,0.16); color: #ffffff; border: 1px solid rgba(255,255,255,0.35); }
     main {
-      max-width: 1060px;
+      max-width: 1080px;
       margin: 28px auto 64px;
       padding: 0 20px;
     }
@@ -77,7 +77,7 @@
       padding-bottom: 8px;
       font-size: 1.4rem;
     }
-    h3 { color: var(--teal-mid); margin-top: 22px; }
+    h3 { color: var(--teal-mid); margin-top: 24px; }
     code {
       background: #f1f5f9;
       padding: 2px 6px;
@@ -109,7 +109,7 @@
     }
     .grid-2 {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
       gap: 16px;
     }
     .card {
@@ -134,9 +134,10 @@
       <div>
         <h1>CoRE Stack Explorer for QGIS (v0.4.2)</h1>
         <p>
-          Complete Practitioner Tutorial — Open Socio-Ecological Landscapes, Instant Raster &amp; Polygon Inspection,
-          Live Animated Water Flow (Streams, Rivers, Canals, MWS In/Out, 14-Day Water Balance &amp; Waterbody Fill/Dry Cycles),
-          Watershed Stress Diagnostics, NRM Site Suitability &amp; Gram Sabha Print Maps
+          Complete Practitioner Tutorial &amp; Time-Series Animation Showcase — Watch a tehsil breathe across
+          unobstructed 14-day Water Balance (Rainfall, Runoff, ET, Recharge/Draft &amp; Groundwater Storage),
+          1,311 Village Waterbodies (Kharif → Rabi → Zaid), Downhill Rivers &amp; Mayurakshi Canal, Click-any-MWS
+          Inflow/Outflow Gates, 8–9 Years of Crop Cycles, 5-Model NRM Suitability &amp; Gram Sabha Print Maps
           (captured live on Windows QGIS 4.2.3 for Masalia Block, Dumka, Jharkhand).
         </p>
         <div class="btn-row">
@@ -214,98 +215,121 @@
         <video controls playsinline preload="metadata" poster="media/03_inspector_raster_and_polygon.png">
           <source src="media/clip_01_inspector_walkthrough.mp4" type="video/mp4" />
         </video>
-        <figcaption>Animated Clip 1 (1920×1080) — Clicking across multiple micro-watersheds in Masalia with CoRE Stack Inspector.</figcaption>
+        <figcaption>Live Inspector Walkthrough (1920×1080) — Clicking across multiple micro-watersheds in Masalia.</figcaption>
       </figure>
     </section>
 
     <section>
-      <h2>4. Analyze &amp; Plan — Full Watershed Planning &amp; QGIS Integration</h2>
+      <h2>4. 10 Clean Single-Focus Time-Series &amp; Hydrology Animations (Zero Clutter)</h2>
+      <div class="callout">
+        <strong>One clear hydrological story at a time:</strong> Each video below isolates a single CoRE Stack time-series or flow layer so viewers can clearly see within-tehsil spatial variation and seasonal dynamics across all 65 micro-watersheds and 1,311 village ponds.
+      </div>
 
-      <h3>4.1 Watershed Stress &amp; Opportunity Diagnostic</h3>
-      <p>Score every micro-watershed in the active block across groundwater decline, drought frequency, rainfed cropping risk, and seasonal waterbodies, then select stressed watersheds on the QGIS canvas in one click.</p>
+      <h3>4.1 Complete 5-Component Fortnightly Water Balance (P = RunOff + ET + ΔG → G)</h3>
       <figure>
-        <img src="media/04_watershed_stress_diagnostic.png" alt="Watershed Stress Diagnostic" />
-        <figcaption>Step 4 — Categorized Critical/High/Moderate/Stable stress scoring with 1-click canvas selection filters.</figcaption>
+        <video controls playsinline preload="metadata" poster="media/s01_rainfall_precipitation_peak.png">
+          <source src="media/anim_01_rainfall_precipitation_cycle.mp4" type="video/mp4" />
+        </video>
+        <figcaption>Animation 1 — Water Arriving: 14-Day Rainfall (Precipitation, 0 → 189.2 mm) sweeping unevenly across 65 micro-watersheds.</figcaption>
+      </figure>
+      <figure>
+        <video controls playsinline preload="metadata" poster="media/s02_surface_runoff_peak.png">
+          <source src="media/anim_02_surface_runoff_pulse.mp4" type="video/mp4" />
+        </video>
+        <figcaption>Animation 2 — Water Flowing Off: 14-Day Surface Runoff (10.3 to 140.0 mm spatial spread at monsoon peak) spotlighting runoff hotspots.</figcaption>
+      </figure>
+      <figure>
+        <video controls playsinline preload="metadata" poster="media/s03_evapotranspiration_peak.png">
+          <source src="media/anim_03_evapotranspiration_crop_water_use.mp4" type="video/mp4" />
+        </video>
+        <figcaption>Animation 3 — Crop &amp; Landscape Water Use: 14-Day Evapotranspiration (ET, &lt;5 mm summer to 85+ mm active canopy).</figcaption>
+      </figure>
+      <figure>
+        <video controls playsinline preload="metadata" poster="media/s04_groundwater_deltag_contrast.png">
+          <source src="media/anim_04_groundwater_recharge_vs_draft_deltag.mp4" type="video/mp4" />
+        </video>
+        <figcaption>Animation 4 — What Remains: Groundwater Recharge (+59 mm mean monsoon emerald) vs Dry-Season Pumping Draft (-37 mm crimson).</figcaption>
+      </figure>
+      <figure>
+        <video controls playsinline preload="metadata" poster="media/s05_groundwater_storage_peak.png">
+          <source src="media/anim_05_groundwater_storage_cycle.mp4" type="video/mp4" />
+        </video>
+        <figcaption>Animation 5 — Aquifer Reserves: Cumulative Groundwater Storage (G, +333.5 mm healthy western reserves vs -694 mm eastern overdraft).</figcaption>
       </figure>
 
-      <h3>4.2 Live Animated Water Flow, MWS Inflow/Outflow, 14-Day Water Balance &amp; Waterbodies Fill/Dry Cycle (v0.4.0–v0.4.2)</h3>
-      <p>
-        Animate live flowing water currents across promoted Strahler <strong>Drainage Lines, downhill Rivers, and Irrigation Canals</strong> over 30 m CLART;
-        click any Micro-Watershed (<strong>MWS In/Out</strong>) to see exact inflow entry gates, upstream feeding catchments, internal streams/rivers/canals, and outflow exit pour points;
-        scrub <strong>14-Day Fortnightly Water Balance</strong> cycles (<code>RunOff</code>, <code>Precipitation</code>, <code>DeltaG</code>, <code>G</code>) with monsoon-coupled stream pulse speed;
-        watch <strong>1,311 Surface Waterbodies</strong> fill up during Kharif monsoon and dry out in Zaid summer;
-        and run <strong>v0.4.2 Regional D8 DEM Terrain Flow</strong> &amp; <strong>Drop-a-Raindrop</strong> overland-to-river tracing!
-      </p>
+      <h3>4.2 Clean Surface Waterbodies Fill &amp; Dry Cycle (1,311 Village Ponds)</h3>
       <figure>
-        <video controls playsinline preload="metadata" poster="media/12_v042_clart_streams_rivers_canals_overlay.png">
-          <source src="media/clip_04_live_streams_rivers_canals_mws_inout.mp4" type="video/mp4" />
+        <video controls playsinline preload="metadata" poster="media/s06_waterbodies_kharif_vs_zaid.png">
+          <source src="media/anim_06_waterbodies_kharif_rabi_zaid_clean.mp4" type="video/mp4" />
         </video>
-        <figcaption>Animated Clip 4 (v0.4.2, 1920×1080) — Promoted Strahler Drainage Lines, Downhill Rivers &amp; Mayurakshi Canal + MWS 12_347489 Inflow/Outflow Gates over 30 m CLART.</figcaption>
+        <figcaption>Animation 6 — 1,311 Village Ponds Breathing Across Seasons (Kharif Deep Navy Fill → Rabi Winter Retention → Zaid Amber Dry-Out) with zero overlapping streams.</figcaption>
+      </figure>
+
+      <h3>4.3 Clean Flowing Hydrology — Downhill Rivers, Mayurakshi Canal, MWS In/Out &amp; D8 DEM Flow</h3>
+      <figure>
+        <video controls playsinline preload="metadata" poster="media/s07_rivers_canals_streams_clean.png">
+          <source src="media/anim_07_rivers_canals_streams_flow_clean.mp4" type="video/mp4" />
+        </video>
+        <figcaption>Animation 7 — Downhill Rivers (54 segs, Royal Blue), Mayurakshi Irrigation Canal (Vivid Violet) &amp; Strahler Order 3–7 Trunk Streams (1,303 segs).</figcaption>
       </figure>
       <figure>
-        <video controls playsinline preload="metadata" poster="media/13_fortnightly_water_balance_delta_g.png">
-          <source src="media/clip_05_fortnightly_water_balance_monsoon_pulse.mp4" type="video/mp4" />
+        <video controls playsinline preload="metadata" poster="media/s08_mws_inflow_outflow_closeup.png">
+          <source src="media/anim_08_mws_inflow_outflow_closeup.mp4" type="video/mp4" />
         </video>
-        <figcaption>Animated Clip 5 (1920×1080) — 14-Day Fortnightly Water Balance Animator (DeltaG Groundwater Recharge/Draft) coupling live stream speed to monsoon runoff.</figcaption>
-      </figure>
-      <figure>
-        <video controls playsinline preload="metadata" poster="media/14_waterbodies_seasonal_fill_dry.png">
-          <source src="media/clip_06_waterbodies_kharif_rabi_zaid_cycle.mp4" type="video/mp4" />
-        </video>
-        <figcaption>Animated Clip 6 (1920×1080) — Seasonal Surface Waterbodies Fill &amp; Dry Cycle across 1,311 village ponds (Kharif Monsoon Fill → Rabi Winter → Zaid Dry-Out).</figcaption>
+        <figcaption>Animation 8 — Click Any Micro-Watershed (MWS 12_347489): Cyan Inflow Entry Gates (23 upstream MWS), Internal Streams/Canal &amp; Red Exit Pour Points.</figcaption>
       </figure>
       <figure>
         <video controls playsinline preload="metadata" poster="media/15_dem_terrain_flow_corridors_and_sinks.png">
           <source src="media/clip_07_raindrop_and_dem_terrain_flow.mp4" type="video/mp4" />
         </video>
-        <figcaption>Animated Clip 7 (v0.4.2, 1920×1080) — Regional D8 DEM Terrain Flow Simulator (216 hillslope arrows, 480 collector nalas, 165 valley corridors &amp; 60 ponding sinks) + 23.47 km Drop-a-Raindrop Trace.</figcaption>
-      </figure>
-      <figure>
-        <img src="media/10_water_flow_arrows_and_raindrop_trace.png" alt="Water Flow Arrows, Raindrop Trace and DEM Runoff Corridors" />
-        <figcaption>Raindrop Flow Tracer &amp; Longitudinal Elevation Profile — Strahler stream arrowheads, 23.47 km overland-to-river descent (123.3 m → 78.5 m) &amp; upstream tributaries.</figcaption>
-      </figure>
-      <figure>
-        <img src="media/05_ridge_to_valley_network.png" alt="Ridge to Valley Hydrological Network Tracer" />
-        <figcaption>Step 5 — Upstream catchment and downstream cascade flow network for MWS 12_376266 in Masalia.</figcaption>
+        <figcaption>Animation 9 — Regional D8 DEM Terrain Flow Simulator (216 hillslope arrows, 480 collector nalas, 165 valley corridors, 60 ponding sinks) &amp; 23.47 km Raindrop Trace.</figcaption>
       </figure>
 
-      <h3>4.3 Multi-Intervention NRM Site Suitability Suite, Custom Multi-Layer Rules, Temporal LULC &amp; Village AOI Breakdown</h3>
-      <p>Map candidate sites across all <strong>4 built-in NRM presets</strong> (<em>Check Dams: 18,093 ha</em>, <em>Percolation Tanks: 4,323 ha</em>, <em>Farm Ponds: 1,521 ha</em>, <em>Contour Trenches: 40 ha</em>) plus <strong>Custom Multi-Layer Raster Rules</strong> (<code>CLART [1,2] AND Slope [0–4%]</code>: <em>11,448 ha</em>), animate multi-year IndiaSAT LULC via QGIS Temporal Controller, inspect STACD Pipeline DAG Lineage, and compute exact village AOI hectare breakdowns.</p>
+      <h3>4.4 8–9 Years of Crop Cycles &amp; Spatial Variation Across All 65 MWS</h3>
       <figure>
-        <video controls playsinline preload="metadata" poster="media/16_nrm_multi_intervention_planning_comparison.png">
-          <source src="media/clip_08_nrm_planning_suite_and_temporal_lulc.mp4" type="video/mp4" />
+        <video controls playsinline preload="metadata" poster="media/s09_crop_cycles_lulc_2024.png">
+          <source src="media/anim_09_crop_cycles_lulc_8year_2017_2024.mp4" type="video/mp4" />
         </video>
-        <figcaption>Animated Clip 8 (1920×1080) — Complete NRM Multi-Intervention Suitability Suite, Custom Multi-Layer Rules, Multi-Year 2017→2024 Temporal LULC &amp; STACD Lineage.</figcaption>
+        <figcaption>Animation 10 — 8-Year 10 m IndiaSAT Seasonal Crop Cycles (2017–18 → 2024–25) via QGIS Temporal Controller: Single-Kharif (lime), Double-Cropped (coral), Trees (deep green) &amp; Water (blue).</figcaption>
       </figure>
       <figure>
-        <img src="media/06_nrm_suitability_and_aoi_breakdown.png" alt="NRM Site Suitability and AOI Breakdown" />
-        <figcaption>Step 6 — Percolation Tank candidate zones combined with Village AOI hectare &amp; % landscape breakdown.</figcaption>
-      </figure>
-
-      <h3>4.4 Interactive Indicator Explorer &amp; 1-Click Choropleth Switcher (Any Layer)</h3>
-      <p>Unlock any numeric column on any vector layer — including brand-new future STAC layers — with live summary statistics, distribution histograms, Highest/Lowest-5 tables, 1-click 5-class choropleth styling, and Top/Bottom 20% canvas selection.</p>
-      <figure>
-        <img src="media/07_indicator_explorer_choropleth.png" alt="Interactive Indicator Explorer and Choropleth" />
-        <figcaption>Step 7 — Live histogram, leaderboard, and 5-class quantile choropleth for Net Well Depth Change (2020–25).</figcaption>
-      </figure>
-
-      <h3>4.5 Gram-Sabha-Ready Print Map Layout &amp; DPR Report Export</h3>
-      <p>Generate a clean A4 Landscape QGIS Print Layout featuring the vectorized CoRE Stack logo, filtered legend, watershed metrics summary box, WGS84 geodesic metric scale bar, and community-governance footer — or export a combined HTML + CSV DPR report.</p>
-      <figure>
-        <img src="media/08_print_layout_watershed_map.png" alt="Gram Sabha Print Map Layout" />
-        <figcaption>Step 8 — 1-Click A4 Print Map Layout ready for Gram Sabha and watershed DPR meetings.</figcaption>
-      </figure>
-
-      <figure>
-        <video controls playsinline preload="metadata" poster="media/04_watershed_stress_diagnostic.png">
-          <source src="media/clip_02_watershed_analytics_to_print_map.mp4" type="video/mp4" />
+        <video controls playsinline preload="metadata" poster="media/s10_cropping_intensity_2025.png">
+          <source src="media/anim_10_cropping_intensity_9year_2017_2025.mp4" type="video/mp4" />
         </video>
-        <figcaption>Animated Clip 2 (1920×1080) — End-to-end walkthrough from Stress Diagnostic to Gram Sabha Print Map &amp; Cache Ledger.</figcaption>
+        <figcaption>Animation 11 — 9-Year Micro-Watershed Cropping Intensity Evolution (2017 → 2025): Spatial variation across all 65 MWS from 0.50 (Single-Kharif) to 1.82 (Intensive Multi-Cropped).</figcaption>
       </figure>
     </section>
 
     <section>
-      <h2>5. Real Exported Masalia Watershed Planning Sample Deliverables</h2>
+      <h2>5. Watershed Planning Toolkit — Stress Scoring, 5-Model NRM Suitability, Choropleths &amp; Gram Sabha Print Maps</h2>
+      <figure>
+        <img src="media/04_watershed_stress_diagnostic.png" alt="Watershed Stress Diagnostic" />
+        <figcaption>Watershed Stress &amp; Opportunity Diagnostic scoring all 67 Masalia micro-watersheds with 1-click canvas selection filters.</figcaption>
+      </figure>
+      <figure>
+        <video controls playsinline preload="metadata" poster="media/16_nrm_multi_intervention_planning_comparison.png">
+          <source src="media/clip_08_nrm_planning_suite_and_temporal_lulc.mp4" type="video/mp4" />
+        </video>
+        <figcaption>Complete 5-Model NRM Site Suitability Suite (Check Dams 18,093 ha · Percolation Tanks 4,323 ha · Farm Ponds 1,521 ha · Contour Trenches 40 ha · Custom CLART×Slope 11,448 ha) &amp; STACD Lineage.</figcaption>
+      </figure>
+      <figure>
+        <img src="media/07_indicator_explorer_choropleth.png" alt="Interactive Indicator Explorer and Choropleth" />
+        <figcaption>Interactive Indicator Explorer: live histogram, Top/Bottom-5 leaderboard, and 1-click 5-class quantile choropleth on any layer.</figcaption>
+      </figure>
+      <figure>
+        <img src="media/08_print_layout_watershed_map.png" alt="Gram Sabha Print Map Layout" />
+        <figcaption>1-Click Publication- &amp; Gram-Sabha-Ready A4 Print Map Layout with vectorized CoRE Stack SVG emblem &amp; metric scale bar.</figcaption>
+      </figure>
+      <figure>
+        <video controls playsinline preload="metadata" poster="media/04_watershed_stress_diagnostic.png">
+          <source src="media/clip_02_watershed_analytics_to_print_map.mp4" type="video/mp4" />
+        </video>
+        <figcaption>End-to-End Planning Walkthrough (1920×1080) — Stress Diagnostic → Ridge-to-Valley → Choropleth → Gram Sabha Print Map.</figcaption>
+      </figure>
+    </section>
+
+    <section>
+      <h2>6. Real Exported Masalia Watershed Planning Sample Deliverables</h2>
       <p>Inspect real Gram Sabha &amp; watershed planning deliverables generated directly by CoRE Stack Explorer (<code>v0.4.2</code>) in QGIS 4.2.3:</p>
       <div class="grid-2">
         <div class="card">
@@ -326,13 +350,13 @@
     </section>
 
     <section>
-      <h2>6. Live Downloads &amp; Cache Transparency + Automatic Future STAC Layers</h2>
+      <h2>7. Live Downloads &amp; Cache Transparency + Automatic Future STAC Layers</h2>
       <div class="callout">
         <strong>Zero surprises, zero duplicates:</strong> Click the <strong>Downloads (N)</strong> pill in the footer at any time to audit every layer downloaded, read from disk cache, or reused directly from your QGIS map — or click <strong>Open Cache Folder</strong> to inspect your readable cached GeoTIFF and GeoJSON files.
       </div>
       <figure>
         <img src="media/09_downloads_and_cache_ledger.png" alt="Downloads and Cache Activity Ledger" />
-        <figcaption>Step 9 — Live Downloads, Cache &amp; Layer Reuse Activity Ledger and 2-second Live STAC Catalog Sync.</figcaption>
+        <figcaption>Live Downloads, Cache &amp; Layer Reuse Activity Ledger and 2-second Live STAC Catalog Sync.</figcaption>
       </figure>
     </section>
   </main>
