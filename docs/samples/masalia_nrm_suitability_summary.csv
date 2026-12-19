@@ -1,0 +1,6 @@
+intervention_id,title,criteria,high_priority_ha,moderate_priority_ha
+check_dam,Check Dam / Nala Bund Candidate Zones,CLART Good/Moderate Recharge or High Runoff + Stream Order 2–4 (or near drainage) + Slope 1–10%,18093.11,29421.32
+percolation_tank,Percolation Tank / Groundwater Recharge Sites,CLART Good Recharge (Class 1) + Gentle Slope (0–5%) + Non-builtup / Non-dense-forest,4323.13,10247.42
+farm_pond,Farm Pond / Protective Irrigation Sites,CLART Surface Water Harvesting (3) or Moderate Recharge (2) + Single-Kharif Cropland + Gentle Slope (0–5%),1521.1,16491.95
+contour_trench_plantation,Contour Trenches & Commons Restoration / Agroforestry,CLART Regeneration (4) or High Runoff (5) + Barren/Scrubland (7/12) + Moderate-to-Steep Slope (5–25%),40.03,2481.8
+custom_clart12_slope0_4,"Custom Multi-Layer Rule: CLART Recharge (1,2) AND Gentle Slope (0–4%)","CLART [1,2] AND Slope Percentage [0..4]",11448.29,99472.07

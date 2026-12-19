@@ -1,11 +1,20 @@
-# CoRE Stack Explorer for QGIS (`v0.3.0`) — YouTube Tutorial Script & Storyboard
+# CoRE Stack Explorer for QGIS (`v0.4.2`) — YouTube Tutorial Script & Storyboard
 
 - **Target Length:** 4 minutes 30 seconds (Full HD `1920×1080`, 24 fps)
 - **Audience:** Watershed practitioners, CSOs, rural planning teams, researchers, GIS analysts, and QGIS users across India
 - **Live Demo Landscape:** Masalia Block, Dumka District, Jharkhand (live QGIS 4.2.3 Desktop)
-- **Ready-to-Edit Visual Assets (in `docs/tutorial/media/`):**
-  - 9 Full-HD screenshots: `01_explorer_overview.png` through `09_downloads_and_cache_ledger.png`
-  - 2 Full-HD H.264 MP4 clips: `clip_01_inspector_walkthrough.mp4` (14s) & `clip_02_watershed_analytics_to_print_map.mp4` (21s)
+- **Ready-to-Edit Visual Assets (in `docs/tutorial/media/` & `docs/samples/`):**
+  - 16 Full-HD screenshots: `01_explorer_overview.png` through `16_nrm_multi_intervention_planning_comparison.png`
+  - 8 Full-HD H.264 MP4 (+ animated GIF) clips:
+    - `clip_01_inspector_walkthrough` (Live CoRE Stack Inspector across 4 MWS)
+    - `clip_02_watershed_analytics_to_print_map` (Stress Diagnostic -> Ridge-to-Valley -> Choropleth -> A4 Print Map)
+    - `clip_03_animated_water_flow_wb_and_waterbodies` (Combined Hydrology Overview Reel)
+    - `clip_04_live_streams_rivers_canals_mws_inout` (`v0.4.2` Promoted Strahler Streams, Downhill Rivers & Mayurakshi Canal + MWS `12_347489` In/Out over 30 m CLART)
+    - `clip_05_fortnightly_water_balance_monsoon_pulse` (14-Day Fortnightly Water Balance `DeltaG` Recharge/Draft & Monsoon Pulse)
+    - `clip_06_waterbodies_kharif_rabi_zaid_cycle` (1,311 Village Ponds Fill & Dry Cycle: Kharif -> Rabi -> Zaid)
+    - `clip_07_raindrop_and_dem_terrain_flow` (`v0.4.2` D8 DEM Terrain Runoff Corridors & Ponding Sinks + 23.47 km Raindrop Trace)
+    - `clip_08_nrm_planning_suite_and_temporal_lulc` (All 5 NRM Suitability Models, Multi-Year 2017->2024 Temporal LULC & STACD Lineage)
+  - 4 Exported Masalia Planning Samples (`docs/samples/`): `masalia_watershed_dpr_report.html`, `masalia_mws_stress_and_opportunity_scores.csv`, `masalia_nrm_suitability_summary.csv`, `masalia_gram_sabha_watershed_plan_a4.pdf`
   - Vectorized CoRE Stack brand SVGs (`assets/brand/corestack_logo.svg` & `corestack_logo_badge.svg`) for intro/outro cards & YouTube thumbnail
 
 ---
@@ -13,11 +22,11 @@
 ## YouTube Chapter Markers (Copy-Paste into Video Description)
 
 ```text
-0:00 Introducing CoRE Stack Explorer for QGIS
-0:30 1-Click Install (Custom QGIS Repo & Direct ZIP)
-1:05 Browsing 680+ Landscapes, Bundles & Transparent Download Manifests
+0:00 Introducing CoRE Stack Explorer for QGIS (v0.4.2)
+0:30 1-Click Install (QGIS Plugins Portal, Custom Repo & Direct ZIP)
+1:05 Browsing 720+ Landscapes, Bundles & Transparent Download Manifests
 1:45 CoRE Stack Inspector: Instant Pixel, Polygon & Water-Budget Meaning
-2:30 Watershed Stress Diagnostic & Ridge-to-Valley Flow Tracing
+2:30 Live Animated Water Flow, MWS In/Out, 14-Day WB, Waterbodies & Stress Scoring
 3:15 NRM Site Suitability, Village AOI Breakdown & 1-Click Choropleths
 3:55 Gram Sabha Print Map Layouts, Cache Transparency & Auto-Updating Data
 ```
@@ -28,19 +37,20 @@
 
 ### Scene 1 — Opening Hook (0:00 – 0:30)
 - **Visual:** CoRE Stack logo intro card (`assets/brand/corestack_logo_badge.svg`) dissolving into `02_styled_watershed_layers.png` (Masalia 30 m CLART recharge map + drainage network inside live QGIS 4.2.3).
-- **Lower Third:** `CoRE Stack Explorer for QGIS (v0.3.0) — Free & Open Source (AGPL-3.0)`
+- **Lower Third:** `CoRE Stack Explorer for QGIS (v0.4.2) — Free & Open Source (AGPL-3.0)`
 - **Narration:**
-  > "If you work on watershed planning, rural livelihoods, or natural resource management in India, you already know how powerful CoRE Stack's open socio-ecological datasets are. Today, we're walking through **CoRE Stack Explorer for QGIS** — a free, open-source plugin that brings over 680 blocks and 70+ landscape layers directly into QGIS, auto-styled, inspectable with a single click, and ready for Gram Sabha planning maps — with zero backend setup."
+  > "If you work on watershed planning, rural livelihoods, or natural resource management in India, you already know how powerful CoRE Stack's open socio-ecological datasets are. Today, we're walking through **CoRE Stack Explorer for QGIS** — a free, open-source plugin that brings over 720 blocks and 70+ landscape layers directly into QGIS, auto-styled, inspectable with a single click, with live animated watershed flow and ready-to-print Gram Sabha planning maps — with zero backend setup."
 
 ---
 
 ### Scene 2 — 1-Click Installation in QGIS (0:30 – 1:05)
-- **Visual:** Clean title slide showing the two install options + toolbar zoom-in from top-left of `01_explorer_overview.png` highlighting the **CoRE Stack Explorer** and **CoRE Stack Inspector** icons.
+- **Visual:** Clean title slide showing the installation options + toolbar zoom-in from top-left of `01_explorer_overview.png` highlighting the **CoRE Stack Explorer** and **CoRE Stack Inspector** icons.
 - **On-Screen Callout:**
-  - Repository URL: `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml`
-  - Direct ZIP: `github.com/amitportal/qgis-plugin-corestack/releases/latest`
+  - Official QGIS Plugins Portal (pending approval): `https://plugins.qgis.org/plugins/corestack_qgis`
+  - Auto-Updating Repository XML (live now): `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml`
+  - Direct 1-Click Release ZIP (live now): `github.com/amitportal/qgis-plugin-corestack/releases/latest`
 - **Narration:**
-  > "Installing takes thirty seconds on both QGIS 3.28+ and QGIS 4. Either add our official CoRE Stack repository URL inside QGIS Plugin Manager so updates arrive automatically, or download the latest ZIP directly from GitHub Releases and choose *Install from ZIP*. Immediately, you'll see two icons on your QGIS toolbar: **CoRE Stack Explorer** and **CoRE Stack Inspector**."
+  > "Installing takes thirty seconds on both QGIS 3.28+ and QGIS 4. You can find it on the official QGIS Plugins Portal (`plugins.qgis.org/plugins/corestack_qgis`, pending initial approval), add our auto-updating CoRE Stack repository URL inside QGIS Plugin Manager so updates arrive automatically, or download the latest ZIP directly from GitHub Releases and choose *Install from ZIP*. Immediately, you'll see two icons on your QGIS toolbar: **CoRE Stack Explorer** and **CoRE Stack Inspector**."
 
 ---
 
@@ -62,12 +72,11 @@
 
 ---
 
-### Scene 5 — Watershed Stress Diagnostic & Ridge-to-Valley Tracing (2:30 – 3:15)
-- **Visual:** Roll first half of **`clip_02_watershed_analytics_to_print_map.mp4`** (Scenes 1–2: `04_watershed_stress_diagnostic.png` and `05_ridge_to_valley_network.png`).
-- **Lower Third:** `Watershed Stress Scoring & Ridge-to-Valley Hydrological Tracing`
+### Scene 5 — Live Animated Water Flow, MWS In/Out, Hydrological Time-Series & Stress Diagnostics (2:30 – 3:15)
+- **Visual:** Roll **`clip_03_animated_water_flow_wb_and_waterbodies.mp4`** (`10_water_flow_arrows_and_raindrop_trace.png`, `11_mws_inflow_outflow_rivers_canals.png`) + first half of **`clip_02_watershed_analytics_to_print_map.mp4`** (`04_watershed_stress_diagnostic.png` and `05_ridge_to_valley_network.png`).
+- **Lower Third:** `Live Water Flow Animation · MWS In/Out · 14-Day WB · Kharif–Rabi–Zaid Ponds`
 - **Narration:**
-  > "Now switch to the scrollable **Analyze & Plan** tab. With one click on **Score All Micro-Watersheds**, CoRE Stack Explorer combines groundwater decline, drought recurrence, single-kharif cropping risk, and seasonal waterbodies to rank every micro-watershed in Masalia — and lets you select High/Critical or Groundwater-Stressed watersheds right on the QGIS map canvas.
-  > Want to plan from ridge to valley? Click **Trace Flow** on any stressed watershed to highlight its complete upstream ridge catchment in blue and downstream valley cascade in teal, joined directly onto full watershed polygons."
+  > "Now switch to the scrollable **Analyze & Plan** tab. With one click on **Streams+Rivers+Canals** and **Play**, CoRE Stack Explorer orients Drainage Lines, Rivers, and Canals downhill and animates live water flow across your block — click any micro-watershed for exact **MWS Inflow/Outflow** entry gates and downstream cascades, drop a **Raindrop** to trace hillslope-to-river flow with an elevation profile, or animate **14-day fortnightly water balance** and **Kharif–Rabi–Zaid pond fill-and-dry cycles**. Then click **Score All Micro-Watersheds** to rank groundwater decline, drought recurrence, single-kharif risk, and seasonal waterbodies and select stressed watersheds right on the canvas."
 
 ---
 
