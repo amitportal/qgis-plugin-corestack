@@ -11,6 +11,7 @@ Cascade for automatic styling:
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -32,6 +33,8 @@ from qgis.PyQt.QtGui import QColor
 
 from .core import ParsedStacItem, resolve_field_alias
 
+_LOG = logging.getLogger(__name__)
+
 # Viridis-inspired accessible 5-class choropleth ramp
 _CHOROPLETH_RAMP = ("#440154", "#3b528b", "#21918c", "#5ec962", "#fde725")
 
@@ -52,8 +55,8 @@ def apply_vector_field_aliases(
             try:
                 layer.setFieldAlias(idx, alias)
                 applied += 1
-            except Exception:
-                pass
+            except Exception as exc:
+                _LOG.debug("Field alias skipped for %s: %s", fname, exc)
     return applied
 
 
@@ -78,8 +81,8 @@ def apply_layer_metadata(layer, item: Optional[ParsedStacItem] = None, extra_abs
         if item and item.item_url:
             meta.setIdentifier(item.item_url)
         layer.setMetadata(meta)
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.debug("Layer metadata update skipped: %s", exc)
 
 
 def apply_raster_classification_fallback(
@@ -133,16 +136,18 @@ def apply_vector_fallback_style(
 ) -> bool:
     """Apply clean boundary outline or 5-class quantile graduated choropleth when no .qml exists."""
     try:
-        geom_type = layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.PolygonGeometry
+        geom_type = (
+            layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.GeometryType.PolygonGeometry
+        )
         lk = (layer_key or "").lower()
 
-        if geom_type == QgsWkbTypes.LineGeometry:
+        if geom_type == QgsWkbTypes.GeometryType.LineGeometry:
             sym = QgsLineSymbol.createSimple({"color": "#0284c7", "width": "0.6"})
             layer.renderer().setSymbol(sym)
             layer.triggerRepaint()
             return True
 
-        if geom_type == QgsWkbTypes.PointGeometry:
+        if geom_type == QgsWkbTypes.GeometryType.PointGeometry:
             sym = QgsMarkerSymbol.createSimple({"color": "#e11d48", "outline_color": "#ffffff", "size": "3.0"})
             layer.renderer().setSymbol(sym)
             layer.triggerRepaint()
@@ -249,8 +254,8 @@ def apply_stac_styling_and_schema(
                 else:
                     layer.triggerRepaint()
                     style_applied = "stac_qml"
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("QML style load failed for %s: %s", qml_path, exc)
 
     if style_applied == "default":
         if item and item.is_raster and item.classification_classes:
@@ -320,12 +325,14 @@ class CategorizedLayerPostProcessor(QgsProcessingLayerPostProcessorInterface):
 
     def postProcessLayer(self, layer, context, feedback):
         try:
-            gtype = layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.PolygonGeometry
+            gtype = (
+                layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.GeometryType.PolygonGeometry
+            )
             categories = []
             for cat_val, hex_col in self._colors.items():
-                if gtype == QgsWkbTypes.LineGeometry:
+                if gtype == QgsWkbTypes.GeometryType.LineGeometry:
                     sym = QgsLineSymbol.createSimple({"color": hex_col, "width": "1.1"})
-                elif gtype == QgsWkbTypes.PointGeometry:
+                elif gtype == QgsWkbTypes.GeometryType.PointGeometry:
                     sym = QgsMarkerSymbol.createSimple(
                         {"color": hex_col, "outline_color": "#ffffff", "size": "3.6"}
                     )
@@ -338,6 +345,6 @@ class CategorizedLayerPostProcessor(QgsProcessingLayerPostProcessorInterface):
             if categories:
                 layer.setRenderer(QgsCategorizedSymbolRenderer(self._field, categories))
                 layer.triggerRepaint()
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Categorized renderer post-processing skipped: %s", exc)
         apply_layer_metadata(layer, extra_abstract=self._abstract)

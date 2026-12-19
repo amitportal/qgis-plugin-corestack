@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
@@ -12,6 +14,8 @@ from qgis.gui import QgsMapToolEmitPoint
 from qgis.PyQt.QtCore import pyqtSignal
 
 from .qt_compat import CROSS_CURSOR
+
+_LOG = logging.getLogger(__name__)
 
 
 class CoreStackInspectorMapTool(QgsMapToolEmitPoint):
@@ -25,8 +29,8 @@ class CoreStackInspectorMapTool(QgsMapToolEmitPoint):
         self._wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
         try:
             self.setCursor(CROSS_CURSOR)
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Could not set cross cursor: %s", exc)
 
     def canvasReleaseEvent(self, event):
         pt = self.toMapCoordinates(event.pos())

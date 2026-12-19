@@ -14,7 +14,7 @@ from __future__ import annotations
 import csv
 import html as html_lib
 import json
-import os
+import logging
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -92,6 +92,9 @@ from ..qt_compat import (
     USER_ROLE,
     VERTICAL,
 )
+
+
+_LOG = logging.getLogger(__name__)
 
 
 class _BackgroundWorker(QThread):
@@ -210,8 +213,8 @@ class CoreStackDockWidget(QDockWidget):
     def showEvent(self, event):
         try:
             super().showEvent(event)
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Dock showEvent base call warning: %s", exc)
         if not self._did_initial_live_sync:
             self._did_initial_live_sync = True
             self._sync_live_catalog_silently()
@@ -1024,8 +1027,10 @@ class CoreStackDockWidget(QDockWidget):
             if lyr is None:
                 continue
             if isinstance(lyr, QgsVectorLayer):
-                gtype = lyr.geometryType() if hasattr(lyr, "geometryType") else QgsWkbTypes.PolygonGeometry
-                if gtype == QgsWkbTypes.PolygonGeometry:
+                gtype = (
+                    lyr.geometryType() if hasattr(lyr, "geometryType") else QgsWkbTypes.GeometryType.PolygonGeometry
+                )
+                if gtype == QgsWkbTypes.GeometryType.PolygonGeometry:
                     self.aoi_layer_combo.addItem(lyr.name(), lyr.id())
                 self.ind_layer_combo.addItem(lyr.name(), lyr.id())
             elif isinstance(lyr, QgsRasterLayer):

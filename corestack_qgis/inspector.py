@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import html as html_lib
 import json
+import logging
 import math
 import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from qgis.core import (
     QgsCoordinateReferenceSystem,
@@ -49,6 +50,8 @@ from .core import (
     synthesize_site_takeaways,
 )
 
+_LOG = logging.getLogger(__name__)
+
 _RAW_SERIES_COL_RE = re.compile(
     r"^(?:20\d{2}[-_]\d{2}|(?:k|kr|krz|area)_\d{2}-\d{2}|.+_(?:19|20)\d{2})$",
     re.IGNORECASE,
@@ -60,8 +63,8 @@ def _layer_custom_prop(layer, key: str) -> str:
         try:
             val = layer.customProperty(key, "")
             return str(val or "").strip()
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Could not read customProperty %s: %s", key, exc)
     return ""
 
 
@@ -101,8 +104,8 @@ def _renderer_class_for_value(layer: QgsRasterLayer, value: float) -> Tuple[str,
                 if best is not None:
                     col_hex = best.color.name() if hasattr(best.color, "name") else ""
                     return (str(best.label or "").strip(), col_hex)
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.debug("Renderer class lookup skipped: %s", exc)
     return ("", "")
 
 
@@ -117,19 +120,19 @@ def _sample_raster_at_point(layer: QgsRasterLayer, pt_layer_crs: QgsPointXY) -> 
                 val, ok = res[0], res[1]
                 if ok and val is not None and math.isfinite(float(val)):
                     return float(val)
-        except Exception:
-            pass
-    if hasattr(dp, "identify") and hasattr(QgsRaster, "IdentifyFormatValue"):
+        except Exception as exc:
+            _LOG.debug("Raster dp.sample failed: %s", exc)
+    if hasattr(dp, "identify") and hasattr(QgsRaster, "IdentifyFormat"):
         try:
-            ident = dp.identify(pt_layer_crs, QgsRaster.IdentifyFormatValue)
+            ident = dp.identify(pt_layer_crs, QgsRaster.IdentifyFormat.IdentifyFormatValue)
             if ident is not None and ident.isValid():
                 vals = ident.results()
                 if vals:
                     first_val = next(iter(vals.values()))
                     if first_val is not None and math.isfinite(float(first_val)):
                         return float(first_val)
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Raster dp.identify failed: %s", exc)
     return None
 
 
@@ -152,8 +155,8 @@ def _sample_local_neighborhood(layer: QgsRasterLayer, pt: QgsPointXY) -> Optiona
                 "mean": round(sum(vals) / len(vals), 2),
                 "max": round(max(vals), 2),
             }
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.debug("3x3 neighborhood sampling skipped: %s", exc)
     return None
 
 
@@ -181,8 +184,8 @@ def _safe_qgis_value(val: Any) -> Any:
         try:
             if val.isNull():
                 return None
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("isNull check skipped: %s", exc)
     if isinstance(val, (int, float, str, bool)):
         return val
     return str(val)
@@ -237,7 +240,8 @@ def inspect_loaded_qgis_layers(
         if layer_crs is not None and layer_crs.isValid() and layer_crs.authid() != "EPSG:4326":
             try:
                 pt_in_layer = QgsCoordinateTransform(wgs84, layer_crs, project).transform(click_wgs)
-            except Exception:
+            except Exception as exc:
+                _LOG.debug("CRS transform skipped for %s: %s", lname, exc)
                 continue
 
         # --- RASTER LAYER ---
@@ -279,9 +283,11 @@ def inspect_loaded_qgis_layers(
 
         # --- VECTOR LAYER ---
         elif isinstance(layer, QgsVectorLayer):
-            geom_type = layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.PolygonGeometry
+            geom_type = (
+                layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.GeometryType.PolygonGeometry
+            )
             tol = 0.00001
-            if geom_type != QgsWkbTypes.PolygonGeometry:
+            if geom_type != QgsWkbTypes.GeometryType.PolygonGeometry:
                 tol_canvas = max(map_units_per_px * pixel_tolerance, 0.0005)
                 if layer_crs is not None and canvas_crs is not None and layer_crs.authid() != canvas_crs.authid():
                     try:
@@ -302,7 +308,7 @@ def inspect_loaded_qgis_layers(
                 g = feat.geometry()
                 if g is None or g.isEmpty():
                     continue
-                if geom_type == QgsWkbTypes.PolygonGeometry:
+                if geom_type == QgsWkbTypes.GeometryType.PolygonGeometry:
                     if hasattr(g, "contains") and g.contains(click_geom_layer):
                         matched_feat = feat
                         break
@@ -349,8 +355,8 @@ def inspect_loaded_qgis_layers(
                 aliased_rows.append((fname, lbl, val))
 
             mws_uid = extract_mws_uid(props)
-            geom_label = "Polygon" if geom_type == QgsWkbTypes.PolygonGeometry else (
-                "Line" if geom_type == QgsWkbTypes.LineGeometry else "Point"
+            geom_label = "Polygon" if geom_type == QgsWkbTypes.GeometryType.PolygonGeometry else (
+                "Line" if geom_type == QgsWkbTypes.GeometryType.LineGeometry else "Point"
             )
             vector_hits.append(
                 {

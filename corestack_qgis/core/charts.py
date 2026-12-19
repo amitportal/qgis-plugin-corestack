@@ -12,7 +12,7 @@ import html as html_lib
 import math
 import struct
 import zlib
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Sequence, Tuple
 
 
 def _hex_to_rgba(hex_color: str, alpha: int = 255) -> Tuple[int, int, int, int]:
@@ -37,7 +37,7 @@ def _encode_rgba_png(width: int, height: int, pixels: bytearray) -> bytes:
     for y in range(height):
         raw.append(0)
         start = y * stride
-        raw.extend(pixels[start : start + stride])
+        raw.extend(pixels[start:start + stride])
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     idat = zlib.compress(bytes(raw), level=6)
     return (
@@ -51,7 +51,7 @@ def _encode_rgba_png(width: int, height: int, pixels: bytearray) -> bytes:
 def _set_px(buf: bytearray, w: int, h: int, x: int, y: int, rgba: Tuple[int, int, int, int]) -> None:
     if 0 <= x < w and 0 <= y < h:
         idx = (y * w + x) * 4
-        buf[idx : idx + 4] = bytes(rgba)
+        buf[idx:idx + 4] = bytes(rgba)
 
 
 def _fill_rect(
@@ -71,7 +71,7 @@ def _fill_rect(
         return
     for y in range(ya, yb + 1):
         start = (y * w + xa) * 4
-        buf[start : start + len(row_bytes)] = row_bytes
+        buf[start:start + len(row_bytes)] = row_bytes
 
 
 def _draw_line(

@@ -7,7 +7,7 @@ from __future__ import annotations
 import math
 import re
 from collections import deque
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from .meaning import (
     decode_aquifer_and_soge_feature,

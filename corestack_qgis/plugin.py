@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -43,6 +44,7 @@ from .qt_compat import RIGHT_DOCK_AREA
 from .styling import apply_stac_styling_and_schema
 from .ui.dock_widget import CoreStackDockWidget
 
+_LOG = logging.getLogger(__name__)
 MENU_NAME = "&CoRE Stack"
 _SETTINGS_PREFIX = "corestack_qgis"
 
@@ -211,9 +213,9 @@ class CoreStackQgisPlugin:
         for rb in (self._rubber_band, self._point_marker):
             if rb is not None:
                 try:
-                    rb.reset(QgsWkbTypes.PolygonGeometry)
-                except Exception:
-                    pass
+                    rb.reset(QgsWkbTypes.GeometryType.PolygonGeometry)
+                except Exception as exc:
+                    _LOG.debug("RubberBand reset skipped: %s", exc)
         self._rubber_band = None
         self._point_marker = None
 
@@ -222,10 +224,10 @@ class CoreStackQgisPlugin:
         canvas = self.iface.mapCanvas()
         if self._point_marker is not None:
             try:
-                self._point_marker.reset(QgsWkbTypes.PointGeometry)
-            except Exception:
-                pass
-        rb = QgsRubberBand(canvas, QgsWkbTypes.PointGeometry)
+                self._point_marker.reset(QgsWkbTypes.GeometryType.PointGeometry)
+            except Exception as exc:
+                _LOG.debug("Point marker reset skipped: %s", exc)
+        rb = QgsRubberBand(canvas, QgsWkbTypes.GeometryType.PointGeometry)
         rb.setColor(QColor("#dc2626"))
         rb.setWidth(3)
         pt = QgsPointXY(wgs_lon, wgs_lat)
@@ -243,18 +245,18 @@ class CoreStackQgisPlugin:
         canvas = self.iface.mapCanvas()
         if self._rubber_band is not None:
             try:
-                self._rubber_band.reset(QgsWkbTypes.PolygonGeometry)
-            except Exception:
-                pass
+                self._rubber_band.reset(QgsWkbTypes.GeometryType.PolygonGeometry)
+            except Exception as exc:
+                _LOG.debug("Geometry highlight reset skipped: %s", exc)
         gcopy = QgsGeometry(geom)
         dest_crs = canvas.mapSettings().destinationCrs()
         if src_crs is not None and src_crs.isValid() and dest_crs.isValid() and src_crs.authid() != dest_crs.authid():
             try:
                 if hasattr(gcopy, "transform"):
                     gcopy.transform(QgsCoordinateTransform(src_crs, dest_crs, QgsProject.instance()))
-            except Exception:
-                pass
-        gtype = gcopy.type() if hasattr(gcopy, "type") else QgsWkbTypes.PolygonGeometry
+            except Exception as exc:
+                _LOG.debug("Highlight geometry transform skipped: %s", exc)
+        gtype = gcopy.type() if hasattr(gcopy, "type") else QgsWkbTypes.GeometryType.PolygonGeometry
         rb = QgsRubberBand(canvas, gtype)
         rb.setColor(QColor("#0f766e"))
         rb.setFillColor(QColor(15, 118, 110, 48))
@@ -373,8 +375,8 @@ class CoreStackQgisPlugin:
                     src = str(lyr.source() or "").split("|")[0]
                     if src and str(Path(src).resolve()).lower() == norm_path:
                         return lyr
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _LOG.debug("Layer source path resolve skipped: %s", exc)
         return None
 
     def _reveal_layer_in_tree(self, layer) -> None:
@@ -385,8 +387,8 @@ class CoreStackQgisPlugin:
             if node is not None and hasattr(node, "setItemVisibilityChecked"):
                 try:
                     node.setItemVisibilityChecked(True)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _LOG.debug("Could not reveal layer node: %s", exc)
 
     def _ensure_layer_group(self, group_label: str, theme: str):
         project = QgsProject.instance()
@@ -439,8 +441,8 @@ class CoreStackQgisPlugin:
             if hasattr(project, "removeMapLayer"):
                 try:
                     project.removeMapLayer(existing.id())
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _LOG.debug("Could not remove existing layer before reload: %s", exc)
 
         title = item.title or layer_key
         layer = None
@@ -478,16 +480,16 @@ class CoreStackQgisPlugin:
                         "corestack/classification_json",
                         json.dumps(item.classification_classes, ensure_ascii=False),
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _LOG.debug("Could not serialize classification_classes: %s", exc)
             if item.table_columns:
                 try:
                     layer.setCustomProperty(
                         "corestack/table_columns_json",
                         json.dumps(item.table_columns[:120], ensure_ascii=False),
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _LOG.debug("Could not serialize table_columns: %s", exc)
 
         if not (prefer_wms and item.is_raster):
             apply_stac_styling_and_schema(

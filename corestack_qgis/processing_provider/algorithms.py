@@ -15,6 +15,7 @@ Algorithms:
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from qgis.core import (
@@ -74,6 +75,7 @@ from ..qgis_integrations import (
 )
 from ..styling import CategorizedLayerPostProcessor, StacLayerPostProcessor
 
+_LOG = logging.getLogger(__name__)
 _BUNDLE_IDS = ["none"] + [b.id for b in GUIDED_METHODOLOGY_BUNDLES]
 _BUNDLE_LABELS = ["(Use explicit layer keys below)"] + [b.title for b in GUIDED_METHODOLOGY_BUNDLES]
 
@@ -142,8 +144,8 @@ def _qgs_geometry_to_geojson(geom: Optional[QgsGeometry]) -> Optional[Dict[str, 
             raw = geom.asJson()
             if raw:
                 return json.loads(raw)
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Geometry asJson conversion skipped: %s", exc)
     if hasattr(geom, "asPolygon"):
         try:
             rings = geom.asPolygon()
@@ -152,14 +154,14 @@ def _qgs_geometry_to_geojson(geom: Optional[QgsGeometry]) -> Optional[Dict[str, 
                     "type": "Polygon",
                     "coordinates": [[[float(pt.x()), float(pt.y())] for pt in ring] for ring in rings],
                 }
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Geometry asPolygon conversion skipped: %s", exc)
     if hasattr(geom, "asPoint"):
         try:
             pt = geom.asPoint()
             return {"type": "Point", "coordinates": [float(pt.x()), float(pt.y())]}
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Geometry asPoint conversion skipped: %s", exc)
     return None
 
 
@@ -179,7 +181,7 @@ def _write_geojson_fc_to_sink(
     output_param: str,
     context,
     fc: Dict[str, Any],
-    wkb_type=QgsWkbTypes.Polygon,
+    wkb_type=QgsWkbTypes.Type.Polygon,
 ) -> Tuple[str, int]:
     features = fc.get("features") or []
     col_order: List[str] = []
@@ -318,7 +320,8 @@ class FetchStacLayersAlgorithm(QgsProcessingAlgorithm):
         bundle_id = _BUNDLE_IDS[bundle_idx] if 0 <= bundle_idx < len(_BUNDLE_IDS) else "none"
         if bundle_id != "none":
             bundle = get_methodology_bundle(bundle_id)
-            assert bundle is not None
+            if bundle is None:
+                raise QgsProcessingException(f"Unknown Guided Methodology Bundle '{bundle_id}'.")
             selected_series, missing = match_bundle_to_block_series(bundle, series_list)
             if missing:
                 feedback.pushInfo(
@@ -554,7 +557,7 @@ class TraceWatershedNetworkAlgorithm(QgsProcessingAlgorithm):
             QgsProcessingParameterFeatureSource(
                 self.CONNECTIVITY_LAYER,
                 "Loaded MWS Connectivity Layer (Point or Polygon; optional — leave blank to fetch by Tehsil/Block)",
-                [QgsProcessing.TypeVectorAnyGeometry],
+                [QgsProcessing.SourceType.TypeVectorAnyGeometry],
                 optional=True,
             )
         )
@@ -562,7 +565,7 @@ class TraceWatershedNetworkAlgorithm(QgsProcessingAlgorithm):
             QgsProcessingParameterFeatureSource(
                 self.MWS_POLYGON_LAYER,
                 "MWS Polygon Layer for Boundary Join (optional; e.g. Well Depth or Cropping Intensity)",
-                [QgsProcessing.TypeVectorPolygon],
+                [QgsProcessing.SourceType.TypeVectorPolygon],
                 optional=True,
             )
         )
@@ -586,7 +589,7 @@ class TraceWatershedNetworkAlgorithm(QgsProcessingAlgorithm):
             QgsProcessingParameterNumber(
                 self.MAX_HOPS,
                 "Maximum upstream/downstream hops",
-                type=QgsProcessingParameterNumber.Integer,
+                type=QgsProcessingParameterNumber.Type.Integer,
                 defaultValue=25,
                 minValue=1,
                 maxValue=100,
@@ -695,7 +698,7 @@ class TraceWatershedNetworkAlgorithm(QgsProcessingAlgorithm):
             f"{len(result['upstream_uids'])} upstream (ridge) and {len(result['downstream_uids'])} downstream (valley) MWS."
         )
 
-        out_wkb = QgsWkbTypes.Polygon if result.get("has_polygon_geometries") else QgsWkbTypes.Point
+        out_wkb = QgsWkbTypes.Type.Polygon if result.get("has_polygon_geometries") else QgsWkbTypes.Type.Point
         dest_id, _ = _write_geojson_fc_to_sink(
             self, parameters, self.OUTPUT, context, result["feature_collection"], wkb_type=out_wkb
         )
@@ -765,7 +768,7 @@ class AoiLandscapeBreakdownAlgorithm(QgsProcessingAlgorithm):
             QgsProcessingParameterVectorLayer(
                 self.AOI_LAYER,
                 "AOI Polygon Layer (Village, Gram Panchayat, Farm, or Custom Boundary)",
-                [QgsProcessing.TypeVectorPolygon],
+                [QgsProcessing.SourceType.TypeVectorPolygon],
             )
         )
         self.addParameter(
@@ -779,7 +782,7 @@ class AoiLandscapeBreakdownAlgorithm(QgsProcessingAlgorithm):
             QgsProcessingParameterNumber(
                 self.GRID_MAX_DIM,
                 "Sampling grid resolution (max cells along longer axis)",
-                type=QgsProcessingParameterNumber.Integer,
+                type=QgsProcessingParameterNumber.Type.Integer,
                 defaultValue=160,
                 minValue=32,
                 maxValue=512,
@@ -789,7 +792,7 @@ class AoiLandscapeBreakdownAlgorithm(QgsProcessingAlgorithm):
             QgsProcessingParameterFeatureSink(
                 self.OUTPUT,
                 "AOI Landscape Breakdown Table",
-                QgsProcessing.TypeVector,
+                QgsProcessing.SourceType.TypeVector,
             )
         )
 
@@ -824,7 +827,7 @@ class AoiLandscapeBreakdownAlgorithm(QgsProcessingAlgorithm):
             self.OUTPUT,
             context,
             fields,
-            QgsWkbTypes.NoGeometry,
+            QgsWkbTypes.Type.NoGeometry,
             QgsCoordinateReferenceSystem("EPSG:4326"),
         )
 
@@ -961,7 +964,7 @@ class NrmSiteSuitabilityAlgorithm(QgsProcessingAlgorithm):
             QgsProcessingParameterNumber(
                 self.GRID_DIM,
                 "Evaluation grid resolution (cells along longer axis)",
-                type=QgsProcessingParameterNumber.Integer,
+                type=QgsProcessingParameterNumber.Type.Integer,
                 defaultValue=90,
                 minValue=20,
                 maxValue=300,
@@ -1257,7 +1260,7 @@ class BatchStacDossierAlgorithm(QgsProcessingAlgorithm):
     def initAlgorithm(self, config=None):
         self.addParameter(
             QgsProcessingParameterFeatureSource(
-                self.INPUT, "Input point or polygon layer", [QgsProcessing.TypeVectorAnyGeometry]
+                self.INPUT, "Input point or polygon layer", [QgsProcessing.SourceType.TypeVectorAnyGeometry]
             )
         )
         self.addParameter(
@@ -1558,7 +1561,7 @@ class EnrichLocationCodesAlgorithm(QgsProcessingAlgorithm):
     def initAlgorithm(self, config=None):
         self.addParameter(
             QgsProcessingParameterFeatureSource(
-                self.INPUT, "Input vector layer", [QgsProcessing.TypeVectorAnyGeometry]
+                self.INPUT, "Input vector layer", [QgsProcessing.SourceType.TypeVectorAnyGeometry]
             )
         )
         self.addParameter(

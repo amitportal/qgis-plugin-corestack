@@ -32,6 +32,4 @@ SCROLLBAR_ALWAYS_OFF = _enum(Qt, "ScrollBarPolicy", "ScrollBarAlwaysOff") if (ha
 
 
 def dialog_exec(dialog) -> int:
-    if hasattr(dialog, "exec"):
-        return dialog.exec()
-    return dialog.exec_()
+    return dialog.exec()

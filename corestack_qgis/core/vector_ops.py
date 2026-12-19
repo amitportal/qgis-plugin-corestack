@@ -10,7 +10,7 @@ Implements:
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .codes import build_corestack_handle, infer_entity_type
 

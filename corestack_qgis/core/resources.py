@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 
 from .stac_client import default_cache_dir
+
+_LOG = logging.getLogger(__name__)
 
 RESOURCES_DIR = Path(__file__).resolve().parent.parent / "resources"
 USER_INDEX_FILENAME = "stac_catalog_index.json"
@@ -19,8 +22,8 @@ def load_stac_catalog_index(cache_dir: Optional[Path] = None) -> Dict[str, Any]:
     if user_idx.is_file():
         try:
             return json.loads(user_idx.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Ignoring unreadable user catalog index %s: %s", user_idx, exc)
     bundled = RESOURCES_DIR / USER_INDEX_FILENAME
     if bundled.is_file():
         return json.loads(bundled.read_text(encoding="utf-8"))

@@ -99,7 +99,11 @@ def build_zip() -> Path:
             if "Zone.Identifier" in path.name or path.name.startswith("."):
                 continue
             arcname = f"{PKG_NAME}/{path.relative_to(PKG_DIR).as_posix()}"
-            zf.write(path, arcname)
+            zi = zipfile.ZipInfo(arcname)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.create_system = 3
+            zi.external_attr = (0o644 & 0xFFFF) << 16
+            zf.writestr(zi, path.read_bytes())
 
     digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
     sha_path = DIST_DIR / f"{zip_name}.sha256"

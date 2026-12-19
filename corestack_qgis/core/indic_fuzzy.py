@@ -6,7 +6,6 @@ districts, blocks, Pan-India collections, 80+ layer families, and loaded vector 
 
 from __future__ import annotations
 
-import math
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -258,7 +257,7 @@ def _trigrams(s: str) -> set:
     if not s:
         return set()
     padded = f"  {s} "
-    return {padded[i : i + 3] for i in range(len(padded) - 2)}
+    return {padded[i:i + 3] for i in range(len(padded) - 2)}
 
 
 def _levenshtein_ratio(a: str, b: str) -> float:

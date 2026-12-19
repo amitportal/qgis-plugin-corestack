@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import html as html_lib
 import json
+import logging
 import math
 import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -65,6 +66,7 @@ from .core import (
 )
 
 _CHOROPLETH_RAMP = ("#eff3ff", "#bdd7e7", "#6baed6", "#3182bd", "#08519c")
+_LOG = logging.getLogger(__name__)
 
 
 def _approx_pixel_area_ha(dx_deg: float, dy_deg: float, lat_deg: float) -> float:
@@ -105,8 +107,8 @@ def _sample_raster_grid_for_extent(
                         if val is not None and math.isfinite(float(val)):
                             grid[r][c] = float(val)
                 return grid
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Raster block read fallback to sample(): %s", exc)
 
     if hasattr(dp, "sample"):
         dx = rect_l.width() / float(max(1, cols))
@@ -402,8 +404,8 @@ def create_categorized_memory_layer(
             if (analytic_id and eid == analytic_id) or (not analytic_id and existing.name() == name):
                 try:
                     project.removeMapLayer(existing.id())
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _LOG.debug("Could not remove prior analytic layer: %s", exc)
 
     features_raw = fc.get("features") or []
     geom_family = _detect_fc_geometry_family(features_raw)
@@ -462,8 +464,8 @@ def create_categorized_memory_layer(
                 sym.setOpacity(0.72)
             categories.append(QgsRendererCategory(cat_val, sym, str(cat_val)))
         layer.setRenderer(QgsCategorizedSymbolRenderer(category_field, categories))
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.debug("Categorized memory layer styling skipped: %s", exc)
 
     root = project.layerTreeRoot() if hasattr(project, "layerTreeRoot") else None
     if root is not None:
@@ -698,16 +700,16 @@ def apply_indicator_choropleth_qgis(
     vals.sort()
     n = len(vals)
     k = min(len(_CHOROPLETH_RAMP), max(2, int(classes)))
-    gtype = layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.PolygonGeometry
+    gtype = layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.GeometryType.PolygonGeometry
     ranges = []
     for i in range(k):
         lo = vals[int(i * (n - 1) / k)]
         hi = vals[int((i + 1) * (n - 1) / k)]
         if i > 0 and lo == hi:
             continue
-        if gtype == QgsWkbTypes.LineGeometry:
+        if gtype == QgsWkbTypes.GeometryType.LineGeometry:
             sym = QgsLineSymbol.createSimple({"color": _CHOROPLETH_RAMP[i], "width": "0.9"})
-        elif gtype == QgsWkbTypes.PointGeometry:
+        elif gtype == QgsWkbTypes.GeometryType.PointGeometry:
             sym = QgsMarkerSymbol.createSimple(
                 {"color": _CHOROPLETH_RAMP[i], "outline_color": "#1e293b", "size": "3.4"}
             )
@@ -807,7 +809,8 @@ def configure_temporal_properties_on_loaded_layers(project: Optional[QgsProject]
                 tprops.setFixedTemporalRange(QgsDateTimeRange(start_dt, end_dt))
             configured.append(f"{lyr.name()} ({yr}-{yr + 1})")
             years_found.append(yr)
-        except Exception:
+        except Exception as exc:
+            _LOG.debug("Temporal range configuration skipped for %s: %s", lyr.name(), exc)
             continue
 
     return {
@@ -848,10 +851,10 @@ def create_watershed_print_layout(
     ):
         try:
             project.setEllipsoid("WGS84")
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Could not set WGS84 ellipsoid on project: %s", exc)
 
-    mm = QgsUnitTypes.LayoutMillimeters
+    mm = QgsUnitTypes.LayoutUnit.LayoutMillimeters
 
     # 1. Main Map Frame (left 205 mm x 162 mm on A4 297x210 mm landscape)
     map_item = QgsLayoutItemMap(layout)
@@ -880,8 +883,8 @@ def create_watershed_print_layout(
                 pic.attemptResize(QgsLayoutSize(15, 15, mm))
                 layout.addLayoutItem(pic)
                 logo_offset_x = 28
-            except Exception:
-                pass
+            except Exception as exc:
+                _LOG.debug("Print layout logo item skipped: %s", exc)
 
     # 3. Title & Subtitle Banner (Qt5 + Qt6 safe bold font)
     title_lbl = QgsLayoutItemLabel(layout)
@@ -933,7 +936,7 @@ def create_watershed_print_layout(
     if hasattr(scalebar, "setStyle"):
         scalebar.setStyle("Single Box")
     if hasattr(scalebar, "setUnits"):
-        scalebar.setUnits(QgsUnitTypes.DistanceKilometers)
+        scalebar.setUnits(QgsUnitTypes.DistanceUnit.DistanceKilometers)
     if hasattr(scalebar, "setUnitLabel"):
         scalebar.setUnitLabel("km")
     try:
@@ -950,8 +953,8 @@ def create_watershed_print_layout(
             scalebar.setNumberOfSegments(4)
         if hasattr(scalebar, "setUnitsPerSegment"):
             scalebar.setUnitsPerSegment(seg_km)
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.debug("Dynamic scalebar segment calculation skipped: %s", exc)
     scalebar.attemptMove(QgsLayoutPoint(10, 190, mm))
     scalebar.attemptResize(QgsLayoutSize(76, 12, mm))
     layout.addLayoutItem(scalebar)
@@ -968,6 +971,6 @@ def create_watershed_print_layout(
     if iface and hasattr(iface, "openLayoutDesigner"):
         try:
             iface.openLayoutDesigner(layout)
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("openLayoutDesigner skipped: %s", exc)
     return layout

@@ -18,7 +18,9 @@ from __future__ import annotations
 import concurrent.futures
 import datetime
 import hashlib
+import http.client
 import json
+import logging
 import math
 import os
 import re
@@ -27,12 +29,13 @@ import tempfile
 import threading
 import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from .codes import build_corestack_handle
+
+_LOG = logging.getLogger(__name__)
 
 DEFAULT_STAC_API_URL = "https://api.stac.core-stack.org"
 DEFAULT_STAC_ROOT_URL = "https://catalog.stac.core-stack.org/catalog.json"
@@ -40,7 +43,7 @@ MIRROR_STAC_ROOT_URL = (
     "https://spatio-temporal-asset-catalog.s3.ap-south-1.amazonaws.com/"
     "CorestackCatalogs_merged_collection/catalog.json"
 )
-USER_AGENT = "CoREStack-QGIS-Plugin/0.3.0 (+https://core-stack.org)"
+USER_AGENT = "CoREStack-QGIS-Plugin/0.3.1 (+https://core-stack.org)"
 
 _YEAR_SUFFIX_RE = re.compile(r"^(?P<base>.+?)_(?P<year>(?:19|20)\d{2})(?:_(?P<year2>(?:19|20)\d{2}))?$")
 _DUP_EPSG_RE = re.compile(r"^(?:EPSG:)+(\d+)$", re.IGNORECASE)
@@ -146,12 +149,12 @@ def strip_block_prefix(item_id: str, state: str = "", district: str = "", block:
     if state and district and block:
         prefix = f"{state}_{district}_{block}_".lower()
         if clean_id.lower().startswith(prefix):
-            return clean_id[len(prefix) :]
+            return clean_id[len(prefix):]
     parts = [p for p in (state, district, block) if p]
     if len(parts) == 3:
         alt = "_".join(re.sub(r"[^a-zA-Z0-9_-]", "", p) for p in parts) + "_"
         if clean_id.lower().startswith(alt.lower()):
-            return clean_id[len(alt) :]
+            return clean_id[len(alt):]
     return clean_id
 
 
@@ -479,10 +482,44 @@ class CoreStackStacClient:
     # ------------------------------------------------------------------
 
     def _default_get_bytes(self, url: str, timeout: int) -> bytes:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        current_url = url
         ctx = ssl.create_default_context()
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-            return resp.read()
+        for _ in range(6):
+            parsed = urllib.parse.urlsplit(current_url)
+            scheme = parsed.scheme.lower()
+            if scheme not in ("https", "http") or not parsed.hostname:
+                raise ValueError(f"Unsupported or unsafe URL scheme for STAC fetch: {parsed.scheme!r}")
+            target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+            if scheme == "https":
+                conn: http.client.HTTPConnection = http.client.HTTPSConnection(
+                    parsed.hostname,
+                    parsed.port or 443,
+                    timeout=timeout,
+                    context=ctx,
+                )
+            else:
+                conn = http.client.HTTPConnection(
+                    parsed.hostname,
+                    parsed.port or 80,
+                    timeout=timeout,
+                )
+            try:
+                conn.request("GET", target, headers={"User-Agent": USER_AGENT})
+                resp = conn.getresponse()
+                body = resp.read()
+                status = resp.status
+                reason = resp.reason
+                headers = resp.headers
+                location = resp.getheader("Location")
+            finally:
+                conn.close()
+            if status in (301, 302, 303, 307, 308) and location:
+                current_url = urllib.parse.urljoin(current_url, location)
+                continue
+            if status >= 400:
+                raise urllib.error.HTTPError(current_url, status, reason, headers, None)
+            return body
+        raise urllib.error.URLError(f"Too many HTTP redirects while fetching {url}")
 
     def _candidate_cache_paths(
         self,
@@ -582,7 +619,7 @@ class CoreStackStacClient:
             primary_base = self.primary_root_url.rsplit("/", 1)[0]
             mirror_base = self.mirror_root_url.rsplit("/", 1)[0]
             if primary_base != mirror_base and url.startswith(primary_base):
-                alt_url = mirror_base + url[len(primary_base) :]
+                alt_url = mirror_base + url[len(primary_base):]
                 return alt_url, self.fetch_json(alt_url, use_cache=use_cache)
             raise primary_exc
 
@@ -727,9 +764,9 @@ class CoreStackStacClient:
                         continue
                     self_href = next(
                         (
-                            resolve_stac_href(api_items_url, l.get("href", ""))
-                            for l in (feat.get("links") or [])
-                            if l.get("rel") == "self" and l.get("href")
+                            resolve_stac_href(api_items_url, lnk.get("href", ""))
+                            for lnk in (feat.get("links") or [])
+                            if lnk.get("rel") == "self" and lnk.get("href")
                         ),
                         f"{self.api_root_url}/collections/{urllib.parse.quote(api_cid)}/items/{urllib.parse.quote(fid)}",
                     )
@@ -785,7 +822,8 @@ class CoreStackStacClient:
                 max_bytes=200 * 1024 * 1024,
                 return_cache_hit=True,
             )
-            assert path is not None
+            if path is None:
+                raise RuntimeError(f"Cache path missing after fetching raster {item.item_id}")
             self.record_activity(
                 action="disk_cache" if was_cached else "downloaded",
                 label=label,
@@ -840,7 +878,8 @@ class CoreStackStacClient:
                     except OSError:
                         pass
                 raise ValueError(f"Server returned XML exception instead of GeoJSON for {item.item_id}")
-        assert path is not None
+        if path is None:
+            raise RuntimeError(f"Cache path missing after fetching vector {item.item_id}")
         self.record_activity(
             action="disk_cache" if was_cached else "downloaded",
             label=label,
@@ -1014,30 +1053,30 @@ class CoreStackStacClient:
             root_url, root_doc = self.fetch_root_catalog(use_cache=False)
             pi_link = next(
                 (
-                    resolve_stac_href(root_url, l["href"])
-                    for l in (root_doc.get("links") or [])
-                    if l.get("rel") == "child" and "PanIndiaCatalogs" in str(l.get("href", ""))
+                    resolve_stac_href(root_url, lnk["href"])
+                    for lnk in (root_doc.get("links") or [])
+                    if lnk.get("rel") == "child" and "PanIndiaCatalogs" in str(lnk.get("href", ""))
                 ),
                 None,
             )
             if pi_link:
                 _, pi_doc = self.fetch_json_with_failover(pi_link, use_cache=False)
-                for l in pi_doc.get("links") or []:
-                    if l.get("rel") != "child":
+                for lnk in pi_doc.get("links") or []:
+                    if lnk.get("rel") != "child":
                         continue
-                    curl = resolve_stac_href(pi_link, l["href"])
+                    curl = resolve_stac_href(pi_link, lnk["href"])
                     cid = Path(urllib.parse.urlsplit(curl).path).parts[-2]
                     if cid not in pan_india_by_id:
                         pan_india_by_id[cid] = {
                             "id": cid,
-                            "title": str(l.get("title") or cid.replace("_", " ").title()),
+                            "title": str(lnk.get("title") or cid.replace("_", " ").title()),
                             "description": "",
                             "collection_url": curl,
                             "item_count": 0,
                             "items": [],
                         }
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("Pan-India catalog sync skipped: %s", exc)
 
         merged_blocks = sorted(by_key.values(), key=lambda b: (b["state"], b["district"], b["block"]))
         merged_pi = sorted(pan_india_by_id.values(), key=lambda c: str(c.get("title", "")).lower())
@@ -1070,11 +1109,11 @@ class CoreStackStacClient:
         """Crawl full static STAC catalog + union with live STAC FastAPI into a complete spatial index."""
         root_url, root_doc = self.fetch_root_catalog(use_cache=False)
         child_links = {
-            Path(urllib.parse.urlsplit(resolve_stac_href(root_url, l["href"])).path).parts[-2]: resolve_stac_href(
-                root_url, l["href"]
+            Path(urllib.parse.urlsplit(resolve_stac_href(root_url, lnk["href"])).path).parts[-2]: resolve_stac_href(
+                root_url, lnk["href"]
             )
-            for l in root_doc.get("links") or []
-            if l.get("rel") == "child"
+            for lnk in root_doc.get("links") or []
+            if lnk.get("rel") == "child"
         }
 
         # 1. Crawl PanIndiaCatalogs
@@ -1084,11 +1123,11 @@ class CoreStackStacClient:
             _, pi_doc = self.fetch_json_with_failover(pi_url, use_cache=False)
             pi_children = [
                 (
-                    l.get("title") or Path(urllib.parse.urlsplit(resolve_stac_href(pi_url, l["href"])).path).parts[-2],
-                    resolve_stac_href(pi_url, l["href"]),
+                    lnk.get("title") or Path(urllib.parse.urlsplit(resolve_stac_href(pi_url, lnk["href"])).path).parts[-2],
+                    resolve_stac_href(pi_url, lnk["href"]),
                 )
-                for l in pi_doc.get("links") or []
-                if l.get("rel") == "child"
+                for lnk in pi_doc.get("links") or []
+                if lnk.get("rel") == "child"
             ]
 
             def _fetch_pi(entry: Tuple[str, str]) -> Optional[Dict[str, Any]]:
@@ -1129,11 +1168,11 @@ class CoreStackStacClient:
             _, tw_doc = self.fetch_json_with_failover(tw_url, use_cache=False)
             state_entries = [
                 (
-                    Path(urllib.parse.urlsplit(resolve_stac_href(tw_url, l["href"])).path).parts[-2],
-                    resolve_stac_href(tw_url, l["href"]),
+                    Path(urllib.parse.urlsplit(resolve_stac_href(tw_url, lnk["href"])).path).parts[-2],
+                    resolve_stac_href(tw_url, lnk["href"]),
                 )
-                for l in tw_doc.get("links") or []
-                if l.get("rel") == "child"
+                for lnk in tw_doc.get("links") or []
+                if lnk.get("rel") == "child"
             ]
 
             district_entries: List[Tuple[str, str, str]] = []
@@ -1143,13 +1182,13 @@ class CoreStackStacClient:
                 out: List[Tuple[str, str, str]] = []
                 try:
                     resolved, sdoc = self.fetch_json_with_failover(surl, use_cache=False)
-                    for l in sdoc.get("links") or []:
-                        if l.get("rel") == "child":
-                            durl = resolve_stac_href(resolved, l["href"])
+                    for lnk in sdoc.get("links") or []:
+                        if lnk.get("rel") == "child":
+                            durl = resolve_stac_href(resolved, lnk["href"])
                             d_slug = Path(urllib.parse.urlsplit(durl).path).parts[-2]
                             out.append((st_slug, d_slug, durl))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _LOG.debug("State catalog fetch failed for %s: %s", st_slug, exc)
                 return out
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as ex:
@@ -1163,13 +1202,13 @@ class CoreStackStacClient:
                 out: List[Tuple[str, str, str, str]] = []
                 try:
                     resolved, ddoc = self.fetch_json_with_failover(durl, use_cache=False)
-                    for l in ddoc.get("links") or []:
-                        if l.get("rel") == "child":
-                            burl = resolve_stac_href(resolved, l["href"])
+                    for lnk in ddoc.get("links") or []:
+                        if lnk.get("rel") == "child":
+                            burl = resolve_stac_href(resolved, lnk["href"])
                             b_slug = Path(urllib.parse.urlsplit(burl).path).parts[-2]
                             out.append((st_slug, dt_slug, b_slug, burl))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    _LOG.debug("District catalog fetch failed for %s/%s: %s", st_slug, dt_slug, exc)
                 return out
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as ex:
@@ -1183,9 +1222,9 @@ class CoreStackStacClient:
                 try:
                     resolved, bdoc = self.fetch_json_with_failover(burl, use_cache=False)
                     item_links = [
-                        resolve_stac_href(resolved, l["href"])
-                        for l in bdoc.get("links") or []
-                        if l.get("rel") == "item"
+                        resolve_stac_href(resolved, lnk["href"])
+                        for lnk in bdoc.get("links") or []
+                        if lnk.get("rel") == "item"
                     ]
                     bbox = extract_collection_bbox(bdoc, require_india_block=True)
                     if bbox is None and item_links:
@@ -1195,7 +1234,8 @@ class CoreStackStacClient:
                                 bbox = validate_wgs84_bbox(idoc.get("bbox"), require_india_block=True)
                                 if bbox is not None:
                                     break
-                            except Exception:
+                            except Exception as exc:
+                                _LOG.debug("Skipping bbox candidate %s: %s", candidate_url, exc)
                                 continue
                     layer_keys = sorted(
                         {

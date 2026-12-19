@@ -233,7 +233,7 @@ def dossier_to_html(dossier: Dict[str, Any]) -> str:
         "<html><body style='font-family:sans-serif;font-size:12px;color:#1e293b;'>",
         "<h2 style='margin:0 0 6px 0;color:#0f4c5c;'>CoRE Stack STAC Place &amp; Watershed Dossier</h2>",
         "<div style='background:#f1f5f9;border-radius:6px;padding:8px;margin-bottom:10px;'>",
-        f"<b>Coordinates:</b> {loc.get('lat')}, {loc.get('lon')} ({html_lib.escape(str(loc.get('utm_epsg', '')) )})<br/>",
+        f"<b>Coordinates:</b> {loc.get('lat')}, {loc.get('lon')} ({html_lib.escape(str(loc.get('utm_epsg', '')))})<br/>",
         f"<b>DIGIPIN:</b> <code>{html_lib.escape(str(loc.get('digipin') or 'Outside India'))}</code> &nbsp;|&nbsp; "
         f"<b>Plus Code (OLC):</b> <code>{html_lib.escape(str(loc.get('olc') or ''))}</code><br/>",
         f"<b>Entity Handle:</b> <code>{html_lib.escape(str(dossier.get('mws_handle') or loc.get('cs_handle') or ''))}</code>",

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import configparser
 import importlib
 import json
+import re
 import sys
 import tempfile
 import types
@@ -1067,9 +1069,18 @@ def _install_fake_qgis():
             self.val, self.sym, self.label = val, sym, label
 
     class QgsRaster:
+        class IdentifyFormat:
+            IdentifyFormatValue = 1
+
         IdentifyFormatValue = 1
 
     class QgsUnitTypes:
+        class LayoutUnit:
+            LayoutMillimeters = 0
+
+        class DistanceUnit:
+            DistanceKilometers = 1
+
         LayoutMillimeters = 0
         DistanceKilometers = 1
 
@@ -1143,11 +1154,26 @@ def _install_fake_qgis():
             self.items.append(item)
 
     class QgsProcessing:
+        class SourceType:
+            TypeVectorAnyGeometry = 0
+            TypeVectorPolygon = 2
+            TypeVector = 5
+
         TypeVectorAnyGeometry = 0
         TypeVectorPolygon = 2
         TypeVector = 5
 
     class QgsWkbTypes:
+        class Type:
+            NoGeometry = 0
+            Point = 1
+            Polygon = 3
+
+        class GeometryType:
+            PointGeometry = 0
+            LineGeometry = 1
+            PolygonGeometry = 2
+
         NoGeometry = 0
         Point = 1
         Polygon = 3
@@ -1159,6 +1185,10 @@ def _install_fake_qgis():
         pass
 
     class _Param:
+        class Type:
+            Integer = 0
+            Double = 1
+
         Integer = 0
         Double = 1
 
@@ -1753,6 +1783,42 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             self.assertEqual(len(QgsApplication.processingRegistry().providers), 0)
         finally:
             _restore_qgis(saved)
+
+    def test_portal_security_flake8_and_qt6_ast_compliance(self):
+        """Enforce zero Bandit B101/B110/B112/B310, zero Flake8 E741, and zero Qt6 unscoped enum regressions."""
+        pkg_dir = ROOT / "corestack_qgis"
+        unscoped_re = re.compile(
+            r"\b(?:QgsWkbTypes\.(?:PolygonGeometry|LineGeometry|PointGeometry|Polygon|Point|NoGeometry)"
+            r"|QgsUnitTypes\.(?:LayoutMillimeters|DistanceKilometers)"
+            r"|QgsRaster\.IdentifyFormatValue"
+            r"|QgsProcessing\.(?:TypeVector|TypeVectorAnyGeometry|TypeVectorPolygon)"
+            r"|QgsProcessingParameterNumber\.Integer)\b"
+            r"|\.exec_\b"
+        )
+        violations = []
+        for py_path in sorted(pkg_dir.rglob("*.py")):
+            rel = py_path.relative_to(ROOT).as_posix()
+            src = py_path.read_text(encoding="utf-8")
+            for m in unscoped_re.finditer(src):
+                line_no = src.count("\n", 0, m.start()) + 1
+                violations.append(f"{rel}:{line_no}: Qt6 issue '{m.group(0)}'")
+            tree = ast.parse(src, filename=rel)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assert):
+                    violations.append(f"{rel}:{node.lineno}: B101 assert statement")
+                elif isinstance(node, ast.Call):
+                    fn = node.func
+                    if isinstance(fn, ast.Attribute) and fn.attr == "urlopen":
+                        violations.append(f"{rel}:{node.lineno}: B310 urlopen call")
+                elif isinstance(node, ast.ExceptHandler):
+                    is_broad = node.type is None or (
+                        isinstance(node.type, ast.Name) and node.type.id in ("Exception", "BaseException")
+                    )
+                    if is_broad and len(node.body) == 1 and isinstance(node.body[0], (ast.Pass, ast.Continue)):
+                        violations.append(f"{rel}:{node.lineno}: B110/B112 silent broad except handler")
+                elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id == "l":
+                    violations.append(f"{rel}:{node.lineno}: E741 ambiguous variable name 'l'")
+        self.assertEqual(violations, [], "Portal security/Qt6/Flake8 violations:\n" + "\n".join(violations))
 
 
 if __name__ == "__main__":

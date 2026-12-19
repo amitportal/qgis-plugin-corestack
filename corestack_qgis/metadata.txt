@@ -3,7 +3,7 @@ name=CoRE Stack Explorer
 qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
 description=CoRE Stack Explorer for QGIS: live CoRE Stack Inspector (raster pixel + vector polygon/line/point meaning, JSON water budgets, charts & trajectories), zero-duplicate auto-styled layers, auto-updating live STAC discovery, Interactive Indicator Explorer & Choropleth Switcher, Watershed Stress Diagnostics, Ridge-to-Valley Catchment Tracing, AOI/CLART Zonal Breakdown, NRM & Custom Site Suitability, Temporal Animation, Print Map Layouts, and 9 Processing Toolbox algorithms.
-version=0.3.0
+version=0.3.1
 author=Amit Kumar
 email=k.a.m.i.t@protonmail.com
 
@@ -20,7 +20,12 @@ icon=icons/icon.png
 experimental=False
 deprecated=False
 server=False
-changelog=0.3.0:
+changelog=0.3.1:
+  - Replaced urllib.request.urlopen with strict HTTP/HTTPS http.client transport enforcing scheme validation on initial requests and redirects (0 Bandit security issues)
+  - Replaced assert statements and silent try/except/pass handlers with explicit RuntimeError/QgsProcessingException checks and structured debug logging
+  - Resolved all 38 plugins.qgis.org Qt6 compatibility findings using scoped PyQGIS enums (GeometryType, Type, IdentifyFormat, LayoutUnit, DistanceUnit, SourceType) and QDialog.exec()
+  - Resolved all Flake8 E741/F401/E203 code quality warnings and normalized ZIP entry permissions to 0644
+0.3.0:
   - Added vectorized pure-SVG and compressed CoRE Stack brand logo icons plus distinct CoRE Stack Inspector toolbar icon
   - Eliminated duplicate layer downloads and duplicate QGIS Layer Tree copies via project-level deduplication, readable cache filenames, quantized WFS bbox caching, and live On Map and Cached badges
   - Added proper QScrollArea scrollbars and draggable QSplitter panes across all dock tabs

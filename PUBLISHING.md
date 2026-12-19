@@ -7,7 +7,7 @@
 ## 1. Public Download & Auto-Updating Repository Links (Live Now)
 
 - **Direct 1-Click ZIP Download (Latest Release):**
-  `https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.3.0.zip`
+  `https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.3.1.zip`
 - **Live Auto-Updating QGIS Plugin Repository XML URL:**
   `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml`
 - **Public Source & Release Page:**
@@ -19,10 +19,10 @@ Anyone can paste the Repository XML URL into **QGIS → Plugins → Manage and I
 
 ## 2. Submitting to the Official QGIS Plugins Portal (`plugins.qgis.org`)
 
-`plugins.qgis.org` requires interactive OSGeo account authentication in a browser (so it cannot be automated anonymously). The release ZIP (`qgis-corestack-0.3.0.zip`) already passes every official portal compliance check (`corestack_qgis/` top-level folder, valid UTF-8 `metadata.txt`, `LICENSE`, `< 64 KB` `icon.png`, zero `__pycache__`, zero OS junk files, `supportsQt6=True`):
+`plugins.qgis.org` requires interactive OSGeo account authentication in a browser (so it cannot be automated anonymously). The release ZIP (`qgis-corestack-0.3.1.zip`) already passes every official portal compliance check (`corestack_qgis/` top-level folder, valid UTF-8 `metadata.txt`, `LICENSE`, `< 64 KB` `icon.png`, zero `__pycache__`, zero Bandit/Flake8/Qt6 issues, normalized `0644` permissions):
 
 1. Sign in with your OSGeo ID at [https://plugins.qgis.org/plugins/add/](https://plugins.qgis.org/plugins/add/) (create a free OSGeo User ID at [https://www.osgeo.org/community/getting-started-osgeo/osgeo_userid/](https://www.osgeo.org/community/getting-started-osgeo/osgeo_userid/) if needed).
-2. Click **Choose File**, select `qgis-corestack-0.3.0.zip` (from the GitHub Release or `dist/`), and click **Upload**.
+2. Click **Choose File**, select `qgis-corestack-0.3.1.zip` (from the GitHub Release or `dist/`), and click **Upload**.
 3. Once a QGIS portal moderator approves the initial listing (typically 1–3 days), **CoRE Stack Explorer** appears automatically in every QGIS user's default Plugin Manager without needing to add any custom repository URL.
 
 ---
