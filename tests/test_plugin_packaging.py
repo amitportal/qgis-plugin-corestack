@@ -70,6 +70,8 @@ def _install_fake_qgis():
         CrossCursor = 2
         KeepAspectRatio = 1
         SmoothTransformation = 1
+        ScrollBarAsNeeded = 0
+        ScrollBarAlwaysOff = 1
 
     class QVariant:
         String = "String"
@@ -132,6 +134,10 @@ def _install_fake_qgis():
 
         def __init__(self, family="Sans Serif", size=10, weight=50):
             self.family, self.size, self.weight = family, size, weight
+            self.bold = False
+
+        def setBold(self, v):
+            self.bold = bool(v)
 
     class QPixmap:
         def __init__(self, _p=""):
@@ -186,6 +192,15 @@ def _install_fake_qgis():
             self._child = w
 
         def setWidgetResizable(self, _v):
+            pass
+
+        def setVerticalScrollBarPolicy(self, _p):
+            pass
+
+        def setHorizontalScrollBarPolicy(self, _p):
+            pass
+
+        def setStretchFactor(self, *args):
             pass
 
         def setPlaceholderText(self, _t):
@@ -389,6 +404,7 @@ def _install_fake_qgis():
         "QProgressBar",
         "QPushButton",
         "QScrollArea",
+        "QSplitter",
         "QTabWidget",
         "QTextBrowser",
         "QVBoxLayout",
@@ -794,6 +810,10 @@ def _install_fake_qgis():
         def selectByExpression(self, _expr):
             self._selected = list(self._features)
 
+        def selectByIds(self, ids):
+            id_set = set(ids)
+            self._selected = [f for f in self._features if f.id() in id_set]
+
         def selectedFeatureCount(self):
             return len(self._selected)
 
@@ -921,6 +941,12 @@ def _install_fake_qgis():
 
         def mapLayers(self):
             return dict(self._layers)
+
+        def mapLayer(self, lid):
+            return self._layers.get(lid)
+
+        def removeMapLayer(self, lid):
+            self._layers.pop(lid, None)
 
         def addMapLayer(self, layer, add_to_legend=True):
             self._layers[layer.id()] = layer
@@ -1098,6 +1124,9 @@ def _install_fake_qgis():
         def setUnitLabel(self, _l):
             pass
 
+        def setPicturePath(self, p):
+            self.picture_path = p
+
     class QgsPrintLayout:
         def __init__(self, project):
             self.project = project
@@ -1155,6 +1184,7 @@ def _install_fake_qgis():
     core_mod.QgsLayoutItemLabel = type("QgsLayoutItemLabel", (_LayoutItem,), {})
     core_mod.QgsLayoutItemLegend = type("QgsLayoutItemLegend", (_LayoutItem,), {})
     core_mod.QgsLayoutItemMap = type("QgsLayoutItemMap", (_LayoutItem,), {})
+    core_mod.QgsLayoutItemPicture = type("QgsLayoutItemPicture", (_LayoutItem,), {})
     core_mod.QgsLayoutItemScaleBar = type("QgsLayoutItemScaleBar", (_LayoutItem,), {})
     core_mod.QgsLayoutPoint = QgsLayoutPoint
     core_mod.QgsLayoutSize = QgsLayoutSize
@@ -1291,7 +1321,7 @@ class _FakeFeedback:
 
 class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
     def test_plugins_qgis_org_zip_compliance(self):
-        zip_path = ROOT / "dist" / "qgis-corestack-0.2.0.zip"
+        zip_path = ROOT / "dist" / "qgis-corestack-0.3.0.zip"
         self.assertTrue(zip_path.is_file(), f"Run scripts/package_plugin.py first: {zip_path}")
         with zipfile.ZipFile(zip_path, "r") as zf:
             names = zf.namelist()
@@ -1299,10 +1329,13 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             for name in names:
                 self.assertTrue(name.startswith("corestack_qgis/"), f"Bad top-level zip entry: {name}")
                 self.assertNotIn("__pycache__", name)
+                self.assertNotIn("Zone.Identifier", name)
             self.assertIn("corestack_qgis/__init__.py", names)
             self.assertIn("corestack_qgis/metadata.txt", names)
             self.assertIn("corestack_qgis/LICENSE", names)
             self.assertIn("corestack_qgis/icons/icon.png", names)
+            self.assertIn("corestack_qgis/icons/inspector_icon.png", names)
+            self.assertIn("corestack_qgis/icons/icon.svg", names)
             self.assertIn("corestack_qgis/inspector.py", names)
             self.assertIn("corestack_qgis/qgis_integrations.py", names)
             self.assertIn("corestack_qgis/core/meaning.py", names)
@@ -1310,7 +1343,13 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             self.assertIn("corestack_qgis/core/analytics.py", names)
             self.assertIn("corestack_qgis/resources/stac_catalog_index.json", names)
             self.assertIn("corestack_qgis/resources/stac_metadata_registry.json", names)
-            self.assertTrue(zf.read("corestack_qgis/icons/icon.png").startswith(b"\x89PNG\r\n\x1a\n"))
+
+            icon_bytes = zf.read("corestack_qgis/icons/icon.png")
+            self.assertTrue(icon_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertLess(len(icon_bytes), 65_536)
+            svg_txt = zf.read("corestack_qgis/icons/icon.svg").decode("utf-8")
+            self.assertIn("<svg", svg_txt)
+            self.assertNotIn("data:image/png", svg_txt)
 
             license_txt = zf.read("corestack_qgis/LICENSE").decode("utf-8")
             self.assertIn("GNU AFFERO GENERAL PUBLIC LICENSE", license_txt)
@@ -1318,7 +1357,7 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             cfg = configparser.ConfigParser()
             cfg.read_string(zf.read("corestack_qgis/metadata.txt").decode("utf-8"))
             self.assertEqual(cfg["general"]["name"], "CoRE Stack Explorer")
-            self.assertEqual(cfg["general"]["version"], "0.2.0")
+            self.assertEqual(cfg["general"]["version"], "0.3.0")
             self.assertEqual(cfg["general"]["author"], "Amit Kumar")
             self.assertEqual(cfg["general"]["email"], "k.a.m.i.t@protonmail.com")
             self.assertEqual(cfg["general"]["hasProcessingProvider"], "yes")
@@ -1348,10 +1387,14 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             from corestack_qgis.core import ParsedStacItem
             from corestack_qgis.inspector import inspect_loaded_qgis_layers, render_inspector_html
             from corestack_qgis.qgis_integrations import (
+                apply_indicator_choropleth_qgis,
                 compute_polygon_aoi_breakdown_qgis,
                 configure_temporal_properties_on_loaded_layers,
                 create_watershed_print_layout,
+                explore_vector_indicator_qgis,
+                run_custom_suitability_layer_qgis,
                 run_nrm_suitability_layer_qgis,
+                select_indicator_extremes_qgis,
             )
             from corestack_qgis.styling import StacLayerPostProcessor
 
@@ -1571,9 +1614,65 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
                 summary_lines=["CLART Good Recharge: 48%", "GW Stress MWS: 12_404"],
             )
             self.assertIsNotNone(layout)
-            self.assertEqual(len(layout.items), 6)
+            self.assertEqual(len(layout.items), 7)
             self.assertEqual(len(opened_layouts), 1)
             self.assertIn("Masalia Watershed Plan", project.layoutManager().layouts)
+
+            # 7b. Test project-level layer deduplication (added -> reused -> replaced)
+            dedup_item = ParsedStacItem(
+                item_id="jharkhand_dumka_masalia_clart_raster",
+                item_url="https://catalog.stac.core-stack.org/masalia/clart.json",
+                title="CLART Masalia",
+                description="CLART recharge classes",
+                bbox=None,
+                proj_code="EPSG:4326",
+                gsd=30.0,
+                start_datetime="",
+                end_datetime="",
+                keywords=["clart"],
+                data_href="https://example.org/clart.tif",
+                data_media_type="image/tiff",
+                style_href="",
+                thumbnail_href="",
+                gee_asset_href="",
+                drive_link_href="",
+                table_columns=[],
+                classification_classes=[{"value": 1, "name": "Good Recharge", "color_hint": "4ee323"}],
+                raw={},
+            )
+            r_add = plugin.add_prepared_stac_layer(
+                item=dedup_item, data_path=Path("/tmp/clart_masalia.tif"), qml_path=None,
+                layer_key="clart_raster", theme="Hydrology", group_label="Masalia", scope_id="jharkhand/dumka/masalia",
+            )
+            self.assertEqual(r_add["status"], "added")
+            r_reuse = plugin.add_prepared_stac_layer(
+                item=dedup_item, data_path=Path("/tmp/clart_masalia.tif"), qml_path=None,
+                layer_key="clart_raster", theme="Hydrology", group_label="Masalia", scope_id="jharkhand/dumka/masalia",
+            )
+            self.assertEqual(r_reuse["status"], "reused")
+            self.assertEqual(r_reuse["layer"].id(), r_add["layer"].id())
+            r_rep = plugin.add_prepared_stac_layer(
+                item=dedup_item, data_path=Path("/tmp/clart_masalia.tif"), qml_path=None,
+                layer_key="clart_raster", theme="Hydrology", group_label="Masalia", scope_id="jharkhand/dumka/masalia",
+                force_reload=True,
+            )
+            self.assertEqual(r_rep["status"], "replaced")
+
+            # 7c. Test Interactive Indicator Explorer, Choropleth & Custom Suitability
+            f_mws2 = QgsFeature(v_mws.fields())
+            f_mws2.setGeometry(QgsGeometry.fromRect(QgsRectangle(87.25, 24.05, 87.35, 24.25)))
+            f_mws2.setAttributes(["12_405", 220.0, 0.5, 0.8, 1.4])
+            v_mws._features.append(f_mws2)
+            ind_info = explore_vector_indicator_qgis(v_mws, "Net2020_25")
+            self.assertEqual(ind_info["count"], 2)
+            self.assertTrue(ind_info["histogram_b64"])
+            self.assertTrue(apply_indicator_choropleth_qgis(v_mws, "Net2020_25"))
+            self.assertEqual(select_indicator_extremes_qgis(v_mws, "Net2020_25", mode="top20"), 1)
+
+            _, cust_stats = run_custom_suitability_layer_qgis(
+                r_clart, "1,2", QgsRectangle(87.10, 24.10, 87.18, 24.18), layer_b=r_slope, rule_b="0..5", grid_dim=16
+            )
+            self.assertGreater(cust_stats["high_ha"], 0.0)
 
             # 8. Test Ctrl+K Locator ('cs') with Hindi query and DIGIPIN
             fetched = []

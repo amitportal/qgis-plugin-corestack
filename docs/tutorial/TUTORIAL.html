@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CoRE Stack Explorer for QGIS (v0.3.0) — Complete Practitioner Tutorial</title>
+  <style>
+    :root {
+      --teal: #0f4c5c;
+      --teal-mid: #0f766e;
+      --cream: #fcf5ea;
+      --slate: #1e293b;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --bg: #f8fafc;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      color: var(--slate);
+      background: var(--bg);
+      line-height: 1.65;
+    }
+    header {
+      background: linear-gradient(135deg, #0f4c5c 0%, #0f766e 100%);
+      color: #ffffff;
+      padding: 40px 24px 36px;
+      border-bottom: 4px solid #d97706;
+    }
+    .hero {
+      max-width: 1060px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+    .hero img {
+      width: 92px;
+      height: 92px;
+      background: var(--cream);
+      border-radius: 18px;
+      padding: 8px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+    }
+    .hero h1 { margin: 0 0 6px; font-size: 2rem; line-height: 1.2; }
+    .hero p { margin: 0 0 14px; color: #e2e8f0; max-width: 720px; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+    .btn {
+      display: inline-block;
+      padding: 9px 16px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.92rem;
+      text-decoration: none;
+    }
+    .btn-primary { background: #ffffff; color: var(--teal); }
+    .btn-secondary { background: rgba(255,255,255,0.16); color: #ffffff; border: 1px solid rgba(255,255,255,0.35); }
+    main {
+      max-width: 1060px;
+      margin: 28px auto 64px;
+      padding: 0 20px;
+    }
+    section {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 26px 30px;
+      margin-bottom: 24px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+    h2 {
+      margin-top: 0;
+      color: var(--teal);
+      border-bottom: 2px solid #e2e8f0;
+      padding-bottom: 8px;
+      font-size: 1.4rem;
+    }
+    h3 { color: var(--teal-mid); margin-top: 22px; }
+    code {
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-size: 0.9em;
+      color: #0f172a;
+    }
+    .callout {
+      background: #f0fdfa;
+      border-left: 4px solid var(--teal-mid);
+      padding: 12px 16px;
+      border-radius: 0 8px 8px 0;
+      margin: 14px 0;
+    }
+    figure {
+      margin: 18px 0;
+      text-align: center;
+    }
+    figure img, figure video {
+      max-width: 100%;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+    }
+    figcaption {
+      margin-top: 8px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.88rem;
+      padding: 24px;
+      border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="hero">
+      <img src="../../assets/brand/corestack_logo.svg" alt="CoRE Stack Logo" />
+      <div>
+        <h1>CoRE Stack Explorer for QGIS (v0.3.0)</h1>
+        <p>
+          Complete Practitioner Tutorial — Open Socio-Ecological Landscapes, Instant Raster &amp; Polygon Inspection,
+          Watershed Stress Diagnostics, Ridge-to-Valley Tracing, NRM Site Suitability &amp; Gram Sabha Print Maps
+          (captured live on Windows QGIS 4.2.3 for Masalia Block, Dumka, Jharkhand).
+        </p>
+        <div class="btn-row">
+          <a class="btn btn-primary" href="https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.3.0.zip">Download Plugin ZIP (v0.3.0)</a>
+          <a class="btn btn-secondary" href="https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml">QGIS Plugin Repo XML</a>
+          <a class="btn btn-secondary" href="https://github.com/amitportal/qgis-plugin-corestack">GitHub Repository</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <h2>1. 1-Click Installation in QGIS (3.28+ &amp; QGIS 4.x)</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Option A — Auto-Updating QGIS Plugin Repository</h3>
+          <ol>
+            <li>Open QGIS → <strong>Plugins → Manage and Install Plugins… → Settings</strong>.</li>
+            <li>Click <strong>Add…</strong> under <em>Plugin Repositories</em>:
+              <br />Name: <code>CoRE Stack Official Repository</code>
+              <br />URL: <code>https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml</code>
+            </li>
+            <li>Switch to <strong>All</strong>, search <strong>CoRE Stack Explorer</strong>, and click <strong>Install Plugin</strong>.</li>
+          </ol>
+        </div>
+        <div class="card">
+          <h3>Option B — Direct ZIP Install</h3>
+          <ol>
+            <li>Download <code>qgis-corestack-0.3.0.zip</code> from the release link above.</li>
+            <li>Open QGIS → <strong>Plugins → Manage and Install Plugins… → Install from ZIP</strong>.</li>
+            <li>Select the ZIP file and click <strong>Install Plugin</strong>. Zero external Python packages or backend required!</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. Browsing 680+ Live Landscapes, Guided Bundles &amp; Pre-Flight Download Manifests</h2>
+      <p>
+        CoRE Stack Explorer quietly syncs with CoRE Stack's live open STAC API (<code>https://api.stac.core-stack.org/</code>)
+        so newly published blocks and newly released layers appear automatically. Every layer shows live
+        <code>[✓ On Map]</code> and <code>[● Cached]</code> badges, and selecting any Guided Bundle previews its exact
+        <strong>Bundle Download Manifest</strong> before anything is fetched — preventing duplicate layers and redundant downloads.
+      </p>
+      <figure>
+        <img src="media/01_explorer_overview.png" alt="CoRE Stack Explorer Overview and Download Manifest" />
+        <figcaption>Step 1 — Scrollable Layers tab, Guided Bundle selector, cache status badges, and Pre-Flight Download Manifest.</figcaption>
+      </figure>
+      <figure>
+        <img src="media/02_styled_watershed_layers.png" alt="Auto-styled CoRE Stack Watershed Layers" />
+        <figcaption>Step 2 — Official CoRE Stack .qml symbology applied automatically (30 m CLART recharge classes, drainage network, village boundaries).</figcaption>
+      </figure>
+    </section>
+
+    <section>
+      <h2>3. CoRE Stack Inspector — Instant Pixel, Polygon &amp; Hydrological Meaning</h2>
+      <p>
+        Activate the <strong>CoRE Stack Inspector</strong> magnifying-lens toolbar icon and click anywhere on your map.
+        The Inspector highlights the exact clicked vector polygon on the canvas, decodes all underlying raster pixels
+        (including 3×3 neighborhood context and 2017→2024 LULC shifts), and parses CoRE Stack's JSON water-balance fields
+        into clean annual hydrological tables and embedded PNG charts.
+      </p>
+      <figure>
+        <img src="media/03_inspector_raster_and_polygon.png" alt="Live CoRE Stack Inspector" />
+        <figcaption>Step 3 — Exact polygon highlight, CLART &amp; LULC decoding, multi-year pixel trajectory, and decoded water-budget chart.</figcaption>
+      </figure>
+      <figure>
+        <video controls playsinline preload="metadata" poster="media/03_inspector_raster_and_polygon.png">
+          <source src="media/clip_01_inspector_walkthrough.mp4" type="video/mp4" />
+        </video>
+        <figcaption>Animated Clip 1 (1920×1080) — Clicking across multiple micro-watersheds in Masalia with CoRE Stack Inspector.</figcaption>
+      </figure>
+    </section>
+
+    <section>
+      <h2>4. Analyze &amp; Plan — Full Watershed Planning &amp; QGIS Integration</h2>
+
+      <h3>4.1 Watershed Stress &amp; Opportunity Diagnostic</h3>
+      <p>Score every micro-watershed in the active block across groundwater decline, drought frequency, rainfed cropping risk, and seasonal waterbodies, then select stressed watersheds on the QGIS canvas in one click.</p>
+      <figure>
+        <img src="media/04_watershed_stress_diagnostic.png" alt="Watershed Stress Diagnostic" />
+        <figcaption>Step 4 — Categorized Critical/High/Moderate/Stable stress scoring with 1-click canvas selection filters.</figcaption>
+      </figure>
+
+      <h3>4.2 Ridge-to-Valley Hydrological Network Tracer</h3>
+      <p>Trace complete upstream ridge catchments (blue) and downstream valley cascades (teal) joined directly onto full micro-watershed polygons with directed flow links.</p>
+      <figure>
+        <img src="media/05_ridge_to_valley_network.png" alt="Ridge to Valley Hydrological Network Tracer" />
+        <figcaption>Step 5 — Upstream catchment and downstream cascade flow network for MWS 12_376266 in Masalia.</figcaption>
+      </figure>
+
+      <h3>4.3 NRM Site Suitability, Custom Multi-Layer Rules &amp; Village AOI Breakdown</h3>
+      <p>Map candidate sites for Percolation Tanks, Check Dams, Farm Ponds, Contour Trenches, or any custom 1–2 raster class/range rule — and compute exact hectare and percentage breakdowns for any village or custom polygon layer.</p>
+      <figure>
+        <img src="media/06_nrm_suitability_and_aoi_breakdown.png" alt="NRM Site Suitability and AOI Breakdown" />
+        <figcaption>Step 6 — Percolation Tank candidate zones combined with Village AOI hectare &amp; % landscape breakdown.</figcaption>
+      </figure>
+
+      <h3>4.4 Interactive Indicator Explorer &amp; 1-Click Choropleth Switcher (Any Layer)</h3>
+      <p>Unlock any numeric column on any vector layer — including brand-new future STAC layers — with live summary statistics, distribution histograms, Highest/Lowest-5 tables, 1-click 5-class choropleth styling, and Top/Bottom 20% canvas selection.</p>
+      <figure>
+        <img src="media/07_indicator_explorer_choropleth.png" alt="Interactive Indicator Explorer and Choropleth" />
+        <figcaption>Step 7 — Live histogram, leaderboard, and 5-class quantile choropleth for Net Well Depth Change (2020–25).</figcaption>
+      </figure>
+
+      <h3>4.5 Gram-Sabha-Ready Print Map Layout &amp; DPR Report Export</h3>
+      <p>Generate a clean A4 Landscape QGIS Print Layout featuring the vectorized CoRE Stack logo, filtered legend, watershed metrics summary box, WGS84 geodesic metric scale bar, and community-governance footer — or export a combined HTML + CSV DPR report.</p>
+      <figure>
+        <img src="media/08_print_layout_watershed_map.png" alt="Gram Sabha Print Map Layout" />
+        <figcaption>Step 8 — 1-Click A4 Print Map Layout ready for Gram Sabha and watershed DPR meetings.</figcaption>
+      </figure>
+
+      <figure>
+        <video controls playsinline preload="metadata" poster="media/04_watershed_stress_diagnostic.png">
+          <source src="media/clip_02_watershed_analytics_to_print_map.mp4" type="video/mp4" />
+        </video>
+        <figcaption>Animated Clip 2 (1920×1080) — End-to-end walkthrough from Stress Diagnostic to Gram Sabha Print Map &amp; Cache Ledger.</figcaption>
+      </figure>
+    </section>
+
+    <section>
+      <h2>5. Live Downloads &amp; Cache Transparency + Automatic Future STAC Layers</h2>
+      <div class="callout">
+        <strong>Zero surprises, zero duplicates:</strong> Click the <strong>Downloads (N)</strong> pill in the footer at any time to audit every layer downloaded, read from disk cache, or reused directly from your QGIS map — or click <strong>Open Cache Folder</strong> to inspect your readable cached GeoTIFF and GeoJSON files.
+      </div>
+      <figure>
+        <img src="media/09_downloads_and_cache_ledger.png" alt="Downloads and Cache Activity Ledger" />
+        <figcaption>Step 9 — Live Downloads, Cache &amp; Layer Reuse Activity Ledger and 2-second Live STAC Catalog Sync.</figcaption>
+      </figure>
+    </section>
+  </main>
+
+  <footer>
+    <strong>CoRE Stack Explorer for QGIS (v0.3.0)</strong> · Author: Amit Kumar (<code>k.a.m.i.t@protonmail.com</code>) ·
+    Software License: GNU AGPL-3.0-or-later · Datasets: <a href="https://core-stack.org/">CoRE Stack</a> (CC-BY-4.0 / CC-BY-SA-4.0)
+  </footer>
+</body>
+</html>

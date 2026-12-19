@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<plugins>
+  <pyqgis_plugin name="CoRE Stack Explorer" version="0.3.0" plugin_id="corestack_qgis">
+    <description>CoRE Stack Explorer for QGIS: live CoRE Stack Inspector (raster pixel + vector polygon/line/point meaning, JSON water budgets, charts &amp; trajectories), zero-duplicate auto-styled layers, auto-updating live STAC discovery, Interactive Indicator Explorer &amp; Choropleth Switcher, Watershed Stress Diagnostics, Ridge-to-Valley Catchment Tracing, AOI/CLART Zonal Breakdown, NRM &amp; Custom Site Suitability, Temporal Animation, Print Map Layouts, and 9 Processing Toolbox algorithms.</description>
+    <about>Zero-dependency PyQGIS plugin for CoRE Stack (https://core-stack.org) built for QGIS 3.28+ (Qt5) and QGIS 4.x (Qt6) to visualize, click-to-inspect, interpret, and analyze India's open socio-ecological and watershed datasets directly in QGIS with no local backend server required. Automatically discovers newly published blocks and layers from CoRE Stack's live catalog (720+ tehsils and Pan-India themes), provides full universal support for future layers, eliminates duplicate layer loads with smart project reuse and readable disk caching, and shows full download manifests and a live Downloads and Cache Ledger. Includes the CoRE Stack Inspector map tool (exact polygon canvas highlighting, CLART/LULC/Terrain/Soil pixel meanings, multi-year trajectories, serialized-JSON annual and fortnightly hydrological budgets, Mission Antyodaya scorecards, and inline PNG trend charts), Watershed Stress and Opportunity Diagnostics, Ridge-to-Valley polygon and flow-link tracing, Interactive Indicator Explorer with histogram and 1-click choropleth re-coloring, Custom AOI landscape breakdown, NRM and Custom Multi-Layer Suitability mapping, Temporal Controller animation setup, Print-Ready Watershed Map Layouts with vectorized CoRE Stack branding, DPR HTML and CSV report export, and 9 QGIS Processing Toolbox algorithms.</about>
+    <version>0.3.0</version>
+    <qgis_minimum_version>3.28</qgis_minimum_version>
+    <qgis_maximum_version>4.99</qgis_maximum_version>
+    <homepage>https://core-stack.org/</homepage>
+    <file_name>qgis-corestack-0.3.0.zip</file_name>
+    <icon>https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/corestack_qgis/icons/icon.png</icon>
+    <author_name>Amit Kumar</author_name>
+    <download_url>https://github.com/amitportal/qgis-plugin-corestack/releases/download/v0.3.0/qgis-corestack-0.3.0.zip</download_url>
+    <uploaded_by>Amit Kumar</uploaded_by>
+    <create_date>2026-04-01T00:00:00Z</create_date>
+    <update_date>2026-12-19T07:05:06Z</update_date>
+    <experimental>False</experimental>
+    <deprecated>False</deprecated>
+    <tracker>https://github.com/amitportal/qgis-plugin-corestack/issues</tracker>
+    <repository>https://github.com/amitportal/qgis-plugin-corestack</repository>
+    <tags>corestack,watershed,hydrology,nrm,india,clart,lulc,drought,groundwater,shrug,inspector,suitability,temporal,processing</tags>
+    <downloads>0</downloads>
+    <average_vote>5.0</average_vote>
+    <rating_votes>1</rating_votes>
+    <external_dependencies/>
+    <server>False</server>
+  </pyqgis_plugin>
+</plugins>

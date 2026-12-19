@@ -27,6 +27,8 @@ SMOOTH_TRANSFORMATION = _enum(Qt, "TransformationMode", "SmoothTransformation")
 EXTENDED_SELECTION = _enum(QAbstractItemView, "SelectionMode", "ExtendedSelection")
 MSG_YES = _enum(QMessageBox, "StandardButton", "Yes")
 MSG_NO = _enum(QMessageBox, "StandardButton", "No")
+SCROLLBAR_AS_NEEDED = _enum(Qt, "ScrollBarPolicy", "ScrollBarAsNeeded") if (hasattr(Qt, "ScrollBarPolicy") or hasattr(Qt, "ScrollBarAsNeeded")) else 0
+SCROLLBAR_ALWAYS_OFF = _enum(Qt, "ScrollBarPolicy", "ScrollBarAlwaysOff") if (hasattr(Qt, "ScrollBarPolicy") or hasattr(Qt, "ScrollBarAlwaysOff")) else 1
 
 
 def dialog_exec(dialog) -> int:

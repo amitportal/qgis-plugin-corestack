@@ -1,22 +1,20 @@
 """CoRE Stack Inspector: instant pixel & polygon/line/point inspection of loaded QGIS layers.
 
-When a user clicks anywhere on the QGIS map canvas with the CoRE Stack Inspector tool:
-  1. Every loaded Raster layer is sampled at the exact clicked pixel (in that layer's native CRS),
-     reading the active QGIS renderer's class label & hex color AND CoRE Stack's domain meaning
-     (CLART structure guidance, 12-class LULC seasonal meaning, Terrain, Slope, Soil Health, etc.),
-     and automatically assembling multi-year pixel trajectories when multiple years are loaded.
-  2. Every loaded Vector layer is queried for containing polygons (or lines/points within a 10 px
-     canvas search tolerance), preserving the exact QgsGeometry and feature ID so the clicked
-     polygon/feature is highlighted directly on the QGIS canvas and can be selected/zoomed/traced.
-  3. Wide CoRE Stack vector attributes (water balance, drought, cropping, LULC, waterbodies,
-     aquifers/SOGE, NREGA, village/Antyodaya) are decoded into socio-ecological diagnostics and
-     embedded Base64 PNG trend charts + HTML bar strips.
+Supports both canonical CoRE Stack layers AND any brand-new future STAC raster or vector layer:
+  1. Raster layers: samples exact pixel + live QGIS renderer class/color + STAC classification:classes
+     + local 3x3 neighborhood stats for continuous rasters + automatic multi-year pixel trajectories.
+  2. Vector layers: queries containing polygons (or lines/points within pixel tolerance), preserves
+     exact QgsGeometry for canvas highlighting, decodes wide & serialized-JSON CoRE Stack attributes
+     into plain-English insights, hydrological budgets, Antyodaya scorecards, and Base64 PNG charts,
+     and suppresses raw date/JSON-blob columns from the compact attribute summary table.
 """
 
 from __future__ import annotations
 
 import html as html_lib
+import json
 import math
+import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from qgis.core import (
@@ -51,6 +49,11 @@ from .core import (
     synthesize_site_takeaways,
 )
 
+_RAW_SERIES_COL_RE = re.compile(
+    r"^(?:20\d{2}[-_]\d{2}|(?:k|kr|krz|area)_\d{2}-\d{2}|.+_(?:19|20)\d{2})$",
+    re.IGNORECASE,
+)
+
 
 def _layer_custom_prop(layer, key: str) -> str:
     if hasattr(layer, "customProperty"):
@@ -60,6 +63,16 @@ def _layer_custom_prop(layer, key: str) -> str:
         except Exception:
             pass
     return ""
+
+
+def _layer_custom_json(layer, key: str) -> Any:
+    raw = _layer_custom_prop(layer, key)
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except Exception:
+        return None
 
 
 def _renderer_class_for_value(layer: QgsRasterLayer, value: float) -> Tuple[str, str]:
@@ -120,6 +133,30 @@ def _sample_raster_at_point(layer: QgsRasterLayer, pt_layer_crs: QgsPointXY) -> 
     return None
 
 
+def _sample_local_neighborhood(layer: QgsRasterLayer, pt: QgsPointXY) -> Optional[Dict[str, float]]:
+    """Sample a tiny 3x3 neighborhood around continuous raster clicks for local context."""
+    try:
+        dx = float(layer.rasterUnitsPerPixelX()) if hasattr(layer, "rasterUnitsPerPixelX") else 0.0
+        dy = float(layer.rasterUnitsPerPixelY()) if hasattr(layer, "rasterUnitsPerPixelY") else 0.0
+        if dx <= 0 or dy <= 0:
+            return None
+        vals: List[float] = []
+        for ox in (-1, 0, 1):
+            for oy in (-1, 0, 1):
+                v = _sample_raster_at_point(layer, QgsPointXY(pt.x() + ox * dx, pt.y() + oy * dy))
+                if v is not None:
+                    vals.append(v)
+        if len(vals) >= 3:
+            return {
+                "min": round(min(vals), 2),
+                "mean": round(sum(vals) / len(vals), 2),
+                "max": round(max(vals), 2),
+            }
+    except Exception:
+        pass
+    return None
+
+
 def _iter_project_layers(project: QgsProject, visible_only: bool) -> List[Any]:
     layers: List[Any] = []
     root = project.layerTreeRoot() if hasattr(project, "layerTreeRoot") else None
@@ -149,6 +186,19 @@ def _safe_qgis_value(val: Any) -> Any:
     if isinstance(val, (int, float, str, bool)):
         return val
     return str(val)
+
+
+def _should_hide_in_compact_table(raw_field_name: str, val: Any) -> bool:
+    """Keep the compact Inspector table clean by suppressing 200+ date/year cols & JSON blobs."""
+    if raw_field_name.lower() in ("geom", "the_geom", "geometry", "system:index"):
+        return True
+    if _RAW_SERIES_COL_RE.match(raw_field_name):
+        return True
+    if isinstance(val, str):
+        s = val.strip()
+        if (s.startswith("{") and s.endswith("}")) or (s.startswith("[") and s.endswith("]")):
+            return True
+    return False
 
 
 def inspect_loaded_qgis_layers(
@@ -192,7 +242,6 @@ def inspect_loaded_qgis_layers(
 
         # --- RASTER LAYER ---
         if isinstance(layer, QgsRasterLayer):
-            # Skip base tile/XYZ layers (OSM, Esri, Carto)
             prov_type = layer.providerType() if hasattr(layer, "providerType") else ""
             if prov_type in ("wms", "xyz") and "geoserver.core-stack.org" not in (
                 layer.source() if hasattr(layer, "source") else ""
@@ -203,16 +252,25 @@ def inspect_loaded_qgis_layers(
                 continue
             custom_key = _layer_custom_prop(layer, "corestack/layer_key")
             custom_year = _layer_custom_prop(layer, "corestack/year")
+            stac_classes = _layer_custom_json(layer, "corestack/classification_json")
+            stac_desc = _layer_custom_prop(layer, "corestack/description")
             lkey = infer_corestack_layer_key(lname, custom_key=custom_key)
             yr = extract_year_from_layer_name(lname, custom_year=custom_year)
             r_label, r_color = _renderer_class_for_value(layer, raw_val)
             decoded = interpret_raster_value(
-                lkey, raw_val, renderer_label=r_label, renderer_color=r_color
+                lkey,
+                raw_val,
+                renderer_label=r_label,
+                renderer_color=r_color,
+                stac_classes=stac_classes if isinstance(stac_classes, list) else None,
+                stac_description=stac_desc,
             )
+            nbr = None if decoded.get("categorical") else _sample_local_neighborhood(layer, pt_in_layer)
             hit = {
                 "layer_id": layer.id(),
                 "layer_name": lname,
                 "year": yr,
+                "neighborhood": nbr,
                 **decoded,
             }
             raster_hits.append(hit)
@@ -222,7 +280,6 @@ def inspect_loaded_qgis_layers(
         # --- VECTOR LAYER ---
         elif isinstance(layer, QgsVectorLayer):
             geom_type = layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.PolygonGeometry
-            # Compute search tolerance in layer CRS
             tol = 0.00001
             if geom_type != QgsWkbTypes.PolygonGeometry:
                 tol_canvas = max(map_units_per_px * pixel_tolerance, 0.0005)
@@ -271,16 +328,25 @@ def inspect_loaded_qgis_layers(
                 for i in range(min(len(field_names), len(attrs)))
             }
             custom_key = _layer_custom_prop(layer, "corestack/layer_key")
+            table_cols = _layer_custom_json(layer, "corestack/table_columns_json")
             lkey = infer_corestack_layer_key(lname, field_names=field_names, custom_key=custom_key)
-            decoded = decode_vector_feature(lkey, props)
-            aliased_rows: List[Tuple[str, Any]] = []
+            decoded = decode_vector_feature(
+                lkey, props, table_columns=table_cols if isinstance(table_cols, list) else None
+            )
+            aliased_rows: List[Tuple[str, str, Any]] = []
             for idx, fname in enumerate(field_names):
                 val = props.get(fname)
-                if val in (None, ""):
+                if val in (None, "", "NA"):
+                    continue
+                if _should_hide_in_compact_table(fname, val):
                     continue
                 qgis_alias = layer.attributeAlias(idx) if hasattr(layer, "attributeAlias") else ""
-                lbl = qgis_alias or resolve_field_alias(fname, metadata_registry=metadata_registry)
-                aliased_rows.append((lbl, val))
+                lbl = qgis_alias or resolve_field_alias(
+                    fname,
+                    table_columns=table_cols if isinstance(table_cols, list) else None,
+                    metadata_registry=metadata_registry,
+                )
+                aliased_rows.append((fname, lbl, val))
 
             mws_uid = extract_mws_uid(props)
             geom_label = "Polygon" if geom_type == QgsWkbTypes.PolygonGeometry else (
@@ -339,7 +405,6 @@ def render_inspector_html(result: Dict[str, Any]) -> str:
         "<html><body style='font-family:sans-serif;font-size:12px;color:#1e293b;margin:2px;'>",
     ]
 
-    # Header Context Banner
     blk_str = (
         f"{blk['block'].replace('_', ' ').title()}, {blk['district'].replace('_', ' ').title()}, "
         f"{blk['state'].replace('_', ' ').title()}"
@@ -368,7 +433,6 @@ def render_inspector_html(result: Dict[str, Any]) -> str:
             "then click anywhere on the map to inspect pixel meanings and polygon diagnostics instantly.</div>"
         )
     else:
-        # 1. Site Diagnosis & NRM Planning Summary
         stresses = takeaways.get("stresses") or []
         bullets = takeaways.get("bullets") or []
         if stresses or bullets:
@@ -398,6 +462,12 @@ def render_inspector_html(result: Dict[str, Any]) -> str:
                 f"<span style='display:inline-block;width:11px;height:11px;background:{html_lib.escape(rh['color'])};"
                 "border:1px solid #334155;margin-right:5px;'>&nbsp;&nbsp;</span>"
             )
+            nbr = rh.get("neighborhood")
+            nbr_note = (
+                f" <span style='font-size:10px;color:#64748b;'>(3×3 local avg: {nbr['mean']}, range {nbr['min']}–{nbr['max']})</span>"
+                if nbr
+                else ""
+            )
             meaning_p = (
                 f"<div style='font-size:11px;color:#334155;margin-top:2px;'>{html_lib.escape(rh['meaning'])}</div>"
                 if rh.get("meaning")
@@ -406,7 +476,7 @@ def render_inspector_html(result: Dict[str, Any]) -> str:
             parts.append(
                 "<div style='padding:4px 6px;margin-bottom:4px;border-bottom:1px solid #e2e8f0;'>"
                 f"<div><b>{html_lib.escape(rh['layer_name'])}</b>: {swatch}"
-                f"<span style='font-weight:600;'>{html_lib.escape(rh['display_value'])}</span></div>"
+                f"<span style='font-weight:600;'>{html_lib.escape(rh['display_value'])}</span>{nbr_note}</div>"
                 f"{meaning_p}</div>"
             )
         for lkey, traj in trajectories.items():
@@ -443,10 +513,48 @@ def render_inspector_html(result: Dict[str, Any]) -> str:
                 if kind == "water_balance":
                     if dec.get("annual_series"):
                         vals = [v for _, v in dec["annual_series"]]
-                        yrs = [y for y, _ in dec["annual_series"]]
+                        yrs = [y.replace("_", "-") for y, _ in dec["annual_series"]]
+                        unit = dec.get("annual_metric_unit", "m")
                         b64 = render_bar_trend_png_base64(vals)
-                        parts.append(html_chart_img(b64, f"Annual net well-depth change ({yrs[0]} to {yrs[-1]})"))
-                    elif dec.get("fortnightly_series"):
+                        parts.append(
+                            html_chart_img(b64, f"Annual net groundwater change ({unit}, {yrs[0]} to {yrs[-1]})")
+                        )
+                    if dec.get("annual_budget_rows"):
+                        parts.append(
+                            "<table style='width:100%;border-collapse:collapse;font-size:10px;margin:4px 0;background:#f8fafc;'>"
+                            "<tr style='background:#e2e8f0;color:#0f172a;'>"
+                            "<th style='padding:2px 3px;text-align:left;'>Year</th>"
+                            "<th style='padding:2px 3px;text-align:right;'>Rain</th>"
+                            "<th style='padding:2px 3px;text-align:right;'>Runoff</th>"
+                            "<th style='padding:2px 3px;text-align:right;'>ET</th>"
+                            "<th style='padding:2px 3px;text-align:right;'>ΔG</th>"
+                            "<th style='padding:2px 3px;text-align:right;'>Well</th></tr>"
+                        )
+                        for r in dec["annual_budget_rows"][-6:]:
+                            p_s = f"{r['precip_mm']:.0f}" if r["precip_mm"] is not None else "—"
+                            ro_s = f"{r['runoff_mm']:.0f}" if r["runoff_mm"] is not None else "—"
+                            et_s = f"{r['et_mm']:.0f}" if r["et_mm"] is not None else "—"
+                            dg_s = f"{r['delta_g_mm']:+.0f}" if r["delta_g_mm"] is not None else "—"
+                            wd_s = f"{r['well_depth_m']:+.1f}m" if r["well_depth_m"] is not None else "—"
+                            parts.append(
+                                f"<tr><td style='padding:1px 3px;border-top:1px solid #e2e8f0;'>{html_lib.escape(r['year'])}</td>"
+                                f"<td style='padding:1px 3px;border-top:1px solid #e2e8f0;text-align:right;'>{p_s}</td>"
+                                f"<td style='padding:1px 3px;border-top:1px solid #e2e8f0;text-align:right;'>{ro_s}</td>"
+                                f"<td style='padding:1px 3px;border-top:1px solid #e2e8f0;text-align:right;'>{et_s}</td>"
+                                f"<td style='padding:1px 3px;border-top:1px solid #e2e8f0;text-align:right;'>{dg_s}</td>"
+                                f"<td style='padding:1px 3px;border-top:1px solid #e2e8f0;text-align:right;font-weight:600;'>{wd_s}</td></tr>"
+                            )
+                        parts.append("</table>")
+                    if dec.get("cumulative_g_series") and len(dec["cumulative_g_series"]) >= 2:
+                        vals = [v for _, v in dec["cumulative_g_series"]]
+                        b64 = render_sparkline_png_base64(vals, line_color="#0f766e", zero_line=True)
+                        parts.append(
+                            html_chart_img(
+                                b64,
+                                f"Cumulative groundwater balance G (mm, {dec['cumulative_g_series'][0][0]} to {dec['cumulative_g_series'][-1][0]})",
+                            )
+                        )
+                    elif dec.get("fortnightly_series") and len(dec["fortnightly_series"]) >= 2:
                         vals = [v for _, v in dec["fortnightly_series"]]
                         b64 = render_sparkline_png_base64(vals, line_color="#0284c7")
                         parts.append(
@@ -471,8 +579,19 @@ def render_inspector_html(result: Dict[str, Any]) -> str:
                     parts.append(html_drought_timeline(dec["timeline"]))
                 elif kind == "terrain" and dec.get("bars"):
                     parts.append(html_horizontal_bars(dec["bars"], unit=" ha"))
+                elif kind == "antyodaya" and dec.get("bars"):
+                    parts.append(html_horizontal_bars(dec["bars"], unit="%"))
+                elif kind == "village" and len(dec.get("adi_series") or []) >= 2:
+                    vals = [v for _, v in dec["adi_series"]]
+                    b64 = render_bar_trend_png_base64(vals, pos_color="#0f766e")
+                    parts.append(
+                        html_chart_img(
+                            b64,
+                            f"Asset Development Index ({dec['adi_series'][0][0]}–{dec['adi_series'][-1][0]})",
+                        )
+                    )
                 elif kind == "waterbody" and dec.get("seasons"):
-                    vals = [s[2] for s in dec["seasons"]]  # Kharif+Rabi retention
+                    vals = [s[2] for s in dec["seasons"]]
                     b64 = render_bar_trend_png_base64(vals, pos_color="#0284c7")
                     parts.append(
                         html_chart_img(
@@ -480,26 +599,33 @@ def render_inspector_html(result: Dict[str, Any]) -> str:
                             f"Kharif+Rabi surface water retention ({dec['seasons'][0][0]}–{dec['seasons'][-1][0]})",
                         )
                     )
+                elif kind == "generic_timeseries" and dec.get("series"):
+                    vals = [v for _, v in dec["series"]]
+                    b64 = render_sparkline_png_base64(vals, line_color="#0f766e", zero_line=False)
+                    parts.append(
+                        html_chart_img(
+                            b64,
+                            f"{dec['metric_name']} ({dec['series'][0][0]}–{dec['series'][-1][0]})",
+                        )
+                    )
 
-            # Compact attribute summary (top 12 non-date human-aliased attributes)
-            display_rows = [
-                (lbl, val)
-                for lbl, val in (vh.get("aliased_rows") or [])
-                if not str(lbl).startswith("20")
-            ][:12]
+            # Compact attribute summary (top 12 clean non-series, non-JSON aliased attributes)
+            display_rows = (vh.get("aliased_rows") or [])[:12]
             if display_rows:
                 parts.append("<table style='width:100%;border-collapse:collapse;font-size:10.5px;margin-top:4px;'>")
-                for lbl, val in display_rows:
+                for _raw_name, lbl, val in display_rows:
+                    val_str = f"{val:.3f}" if isinstance(val, float) else str(val)
+                    if len(val_str) > 90:
+                        val_str = val_str[:87] + "..."
                     parts.append(
                         "<tr>"
                         f"<td style='padding:1px 4px;border-top:1px solid #f1f5f9;color:#475569;width:54%;'>{html_lib.escape(str(lbl))}</td>"
-                        f"<td style='padding:1px 4px;border-top:1px solid #f1f5f9;font-weight:600;'>{html_lib.escape(str(val))}</td>"
+                        f"<td style='padding:1px 4px;border-top:1px solid #f1f5f9;font-weight:600;'>{html_lib.escape(val_str)}</td>"
                         "</tr>"
                     )
                 parts.append("</table>")
             parts.append("</div>")
 
-    # Quiet, unobtrusive coordinates & location-code footnote
     parts.append(
         "<div style='margin-top:8px;padding-top:5px;border-top:1px solid #e2e8f0;font-size:10px;color:#64748b;'>"
         f"Coords: {result['lat']:.5f}, {result['lon']:.5f} &middot; "

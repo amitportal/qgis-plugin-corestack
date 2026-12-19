@@ -1,25 +1,30 @@
-"""100% STAC-direct HTTP client, cache, live crawler, and asset fetcher for CoRE Stack.
+"""Zero-dependency STAC-direct HTTP client, readable cache manifest, session download ledger, & live hybrid discovery.
 
-Pure Python standard library with optional QgsBlockingNetworkRequest adapter when
-running inside QGIS. Handles all known real-world quirks of CoRE Stack's public
-STAC catalog:
-  - Dual-root failover (CloudFront primary -> S3 mirror)
+Pure Python standard library with 3-tier failover:
+  1. Dynamic STAC FastAPI (`https://api.stac.core-stack.org/`) for instant live block/layer discovery
+  2. CloudFront Static STAC (`https://catalog.stac.core-stack.org/catalog.json`)
+  3. S3 Mirror STAC (`https://spatio-temporal-asset-catalog.s3.ap-south-1.amazonaws.com/...`)
+
+Handles real-world CoRE Stack catalog quirks:
   - Lenient JSON parsing (raw_decode fallback for trailing bytes)
   - Relative href resolution strictly against fetched HTTP URL (ignoring EC2 rel='self' paths)
-  - EPSG:EPSG:4326 normalization
-  - Bogus collection bbox rejection ([0, 0, 2785740, 9726690]) with item-level WGS84 fallback
-  - Multi-year STAC item grouping into LayerSeries
+  - EPSG:EPSG:4326 normalization & bogus collection bbox rejection
+  - Human-readable cache filenames with backwards-compatible legacy SHA-256 cache hits
+  - Thread-safe session activity log & persistent cache_manifest.json for full download transparency
 """
 
 from __future__ import annotations
 
 import concurrent.futures
+import datetime
 import hashlib
 import json
+import math
 import os
 import re
 import ssl
 import tempfile
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -29,15 +34,22 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from .codes import build_corestack_handle
 
+DEFAULT_STAC_API_URL = "https://api.stac.core-stack.org"
 DEFAULT_STAC_ROOT_URL = "https://catalog.stac.core-stack.org/catalog.json"
 MIRROR_STAC_ROOT_URL = (
     "https://spatio-temporal-asset-catalog.s3.ap-south-1.amazonaws.com/"
     "CorestackCatalogs_merged_collection/catalog.json"
 )
-USER_AGENT = "CoREStack-QGIS-Plugin/0.1.0 (+https://core-stack.org)"
+USER_AGENT = "CoREStack-QGIS-Plugin/0.3.0 (+https://core-stack.org)"
 
 _YEAR_SUFFIX_RE = re.compile(r"^(?P<base>.+?)_(?P<year>(?:19|20)\d{2})(?:_(?P<year2>(?:19|20)\d{2}))?$")
 _DUP_EPSG_RE = re.compile(r"^(?:EPSG:)+(\d+)$", re.IGNORECASE)
+_FIXED_YEAR_VECTOR_STEMS = {
+    "antyodaya_2020_vector",
+    "ccd_vector_2017_2023",
+    "ch_vector_2017_2023",
+    "tree_cover_change_vector_2017_2023",
+}
 
 
 def default_cache_dir() -> Path:
@@ -77,11 +89,7 @@ def validate_wgs84_bbox(
     *,
     require_india_block: bool = False,
 ) -> Optional[Tuple[float, float, float, float]]:
-    """Return clean (west, south, east, north) if valid WGS84, else None.
-
-    Explicitly rejects bogus projected or Null-Island origin bboxes such as
-    [0, 0, 2785740.0, 9726690.0] and [0.0, 0.0, 85.91, 25.27].
-    """
+    """Return clean (west, south, east, north) if valid WGS84, else None."""
     if not isinstance(bbox, (list, tuple)) or len(bbox) < 4:
         return None
     try:
@@ -139,7 +147,6 @@ def strip_block_prefix(item_id: str, state: str = "", district: str = "", block:
         prefix = f"{state}_{district}_{block}_".lower()
         if clean_id.lower().startswith(prefix):
             return clean_id[len(prefix) :]
-    # Fallback for hyphenated district/block slugs
     parts = [p for p in (state, district, block) if p]
     if len(parts) == 3:
         alt = "_".join(re.sub(r"[^a-zA-Z0-9_-]", "", p) for p in parts) + "_"
@@ -149,9 +156,21 @@ def strip_block_prefix(item_id: str, state: str = "", district: str = "", block:
 
 
 def parse_layer_key_and_year(stem: str) -> Tuple[str, Optional[str]]:
-    """Split a layer stem like 'land_use_land_cover_raster_2023' into ('land_use_land_cover_raster', '2023')."""
-    # Keep fixed composite names like antyodaya_2020_vector, ccd_vector_2017_2023 intact
-    if stem.endswith("_vector") or "_vector_" in stem:
+    """Split a layer stem like 'land_use_land_cover_raster_2023' into ('land_use_land_cover_raster', '2023').
+
+    Supports multi-year suffixes on both rasters and future yearly vector layers while keeping
+    fixed composite names (e.g. 'antyodaya_2020_vector', 'ccd_vector_2017_2023') intact.
+    """
+    low = (stem or "").lower()
+    if low in _FIXED_YEAR_VECTOR_STEMS or low.endswith("_vector"):
+        return (stem, None)
+    # Keep historical fixed dual-year vector stems intact
+    if "_vector_" in low:
+        m_vec = _YEAR_SUFFIX_RE.match(stem)
+        if m_vec and m_vec.group("year2"):
+            return (stem, None)
+        if m_vec:
+            return (m_vec.group("base"), m_vec.group("year"))
         return (stem, None)
     m = _YEAR_SUFFIX_RE.match(stem)
     if m:
@@ -161,11 +180,66 @@ def parse_layer_key_and_year(stem: str) -> Tuple[str, Optional[str]]:
     return (stem, None)
 
 
+def infer_theme_and_display_name(
+    layer_key: str,
+    *,
+    item_title: str = "",
+    keywords: Optional[Sequence[str]] = None,
+    metadata_registry: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, str, str]:
+    """Infer (display_name, theme, layer_type) for both registered AND brand-new future STAC layers."""
+    layers_meta = (metadata_registry or {}).get("layers") or {}
+    meta = layers_meta.get(layer_key) or {}
+    lk = (layer_key or "").lower()
+
+    display_name = meta.get("display_name") or ""
+    if not display_name and item_title:
+        cleaned = re.sub(r"\s*\(?(?:19|20)\d{2}\)?\s*$", "", str(item_title)).strip()
+        display_name = cleaned or str(item_title)
+    if not display_name:
+        display_name = (
+            re.sub(r"_(?:raster|vector)$", "", layer_key, flags=re.IGNORECASE)
+            .replace("_", " ")
+            .strip()
+            .title()
+            or layer_key
+        )
+
+    ltype = meta.get("layer_type") or ("raster" if "raster" in lk else "vector")
+    theme = meta.get("theme") or ""
+    if not theme:
+        blob = " ".join([lk, display_name.lower(), " ".join(str(k).lower() for k in (keywords or ()))])
+        if any(tok in blob for tok in ("clart", "water", "well", "aquifer", "groundwater", "soge", "drainage", "stream", "river", "canal", "mws_connectivity", "depression", "catchment", "recharge")):
+            theme = "Hydrology"
+        elif any(tok in blob for tok in ("lulc", "land_use", "crop", "farm", "agri", "kharif", "rabi", "ndvi")):
+            theme = "Land Use & Cropping"
+        elif any(tok in blob for tok in ("tree", "forest", "canopy", "restoration", "afforest", "deforest", "biomass", "carbon", "grassland", "fire")):
+            theme = "Tree & Forest"
+        elif any(tok in blob for tok in ("drought", "rain", "climate", "heat", "dryspell", "flood", "precip")):
+            theme = "Climate & Drought"
+        elif any(tok in blob for tok in ("soil", "terrain", "slope", "dem", "elev", "litholog", "geolog")):
+            theme = "Terrain & Soil"
+        elif any(tok in blob for tok in ("shrug", "antyodaya", "nrega", "village", "admin", "census", "pop", "wealth", "livestock", "facilit", "poverty", "csr", "conflict", "credit")):
+            theme = "Socio-Economic & Welfare"
+        else:
+            theme = "Emerging CoRE Stack Layers"
+    return (display_name, theme, ltype)
+
+
 def with_query_params(url: str, **updates: str) -> str:
     parts = urllib.parse.urlsplit(url)
     query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
     query.update({k: str(v) for k, v in updates.items() if v is not None})
     return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
+
+
+def quantize_bbox(bbox: Sequence[float], step: float = 0.02) -> Tuple[float, float, float, float]:
+    """Quantize (w, s, e, n) outward onto a coarse grid so slight map pans hit the disk cache."""
+    w = math.floor(float(bbox[0]) / step) * step
+    s = math.floor(float(bbox[1]) / step) * step
+    e = math.ceil(float(bbox[2]) / step) * step
+    n = math.ceil(float(bbox[3]) / step) * step
+    return (round(w, 4), round(s, 4), round(e, 4), round(n, 4))
 
 
 def derive_wms_url_from_wcs_or_wfs(data_href: str) -> Optional[Tuple[str, str]]:
@@ -180,6 +254,11 @@ def derive_wms_url_from_wcs_or_wfs(data_href: str) -> Optional[Tuple[str, str]]:
     wms_path = re.sub(r"/(?:wcs|wfs|ows)$", "/wms", parts.path, flags=re.IGNORECASE)
     wms_url = urllib.parse.urlunsplit((parts.scheme, parts.netloc, wms_path, "", ""))
     return (wms_url, layer_name)
+
+
+def _safe_cache_slug(raw: str, max_len: int = 56) -> str:
+    s = re.sub(r"[^a-zA-Z0-9_-]+", "_", (raw or "").strip()).strip("_")
+    return s[:max_len] if s else ""
 
 
 @dataclass
@@ -276,7 +355,9 @@ def parse_stac_item_doc(doc: Dict[str, Any], item_url: str) -> ParsedStacItem:
         title=str(props.get("title") or doc.get("id") or ""),
         description=str(props.get("description") or ""),
         bbox=validate_wgs84_bbox(doc.get("bbox")),
-        proj_code=sanitize_proj_code(props.get("proj:code") or (f"EPSG:{props['proj:epsg']}" if props.get("proj:epsg") else None)),
+        proj_code=sanitize_proj_code(
+            props.get("proj:code") or (f"EPSG:{props['proj:epsg']}" if props.get("proj:epsg") else None)
+        ),
         gsd=float(props["gsd"]) if props.get("gsd") not in (None, "") else None,
         start_datetime=str(props.get("start_datetime") or ""),
         end_datetime=str(props.get("end_datetime") or ""),
@@ -294,28 +375,146 @@ def parse_stac_item_doc(doc: Dict[str, Any], item_url: str) -> ParsedStacItem:
 
 
 class CoreStackStacClient:
-    """Thread-safe STAC-direct client with local disk caching and automatic mirror failover."""
+    """Thread-safe STAC client with readable cache manifest, download ledger, and live STAC API sync."""
 
     def __init__(
         self,
         primary_root_url: str = DEFAULT_STAC_ROOT_URL,
         mirror_root_url: str = MIRROR_STAC_ROOT_URL,
+        api_root_url: str = DEFAULT_STAC_API_URL,
         cache_dir: Optional[Path] = None,
         timeout: int = 30,
         http_get_bytes: Optional[Callable[[str, int], bytes]] = None,
     ):
         self.primary_root_url = (primary_root_url or DEFAULT_STAC_ROOT_URL).strip()
         self.mirror_root_url = (mirror_root_url or MIRROR_STAC_ROOT_URL).strip()
+        self.api_root_url = (api_root_url or DEFAULT_STAC_API_URL).strip().rstrip("/")
         self.cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
         self.timeout = int(timeout)
         self._http_get_bytes = http_get_bytes
         self._active_root_url = self.primary_root_url
+        self._log_lock = threading.Lock()
+        self.activity_log: List[Dict[str, Any]] = []
+        self._inline_items_cache: Dict[str, ParsedStacItem] = {}
+
+    # ------------------------------------------------------------------
+    # Activity Ledger & Persistent Cache Manifest
+    # ------------------------------------------------------------------
+
+    @property
+    def manifest_path(self) -> Path:
+        return self.cache_dir / "cache_manifest.json"
+
+    def load_cache_manifest(self) -> Dict[str, Dict[str, Any]]:
+        if not self.manifest_path.is_file():
+            return {}
+        try:
+            doc = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+            return doc if isinstance(doc, dict) else {}
+        except Exception:
+            return {}
+
+    def _update_cache_manifest(
+        self,
+        cache_path: Path,
+        *,
+        label: str,
+        layer_key: str,
+        scope: str,
+        url: str,
+        size_bytes: int,
+    ) -> None:
+        with self._log_lock:
+            manifest = self.load_cache_manifest()
+            rel = str(cache_path.relative_to(self.cache_dir).as_posix()) if cache_path.is_relative_to(self.cache_dir) else str(cache_path)
+            manifest[rel] = {
+                "label": label,
+                "layer_key": layer_key,
+                "scope": scope,
+                "url": url,
+                "size_bytes": int(size_bytes),
+                "updated_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            try:
+                self.cache_dir.mkdir(parents=True, exist_ok=True)
+                self.manifest_path.write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except OSError:
+                pass
+
+    def record_activity(
+        self,
+        *,
+        action: str,
+        label: str,
+        layer_key: str = "",
+        scope: str = "",
+        size_bytes: int = 0,
+        path: str = "",
+        url: str = "",
+    ) -> None:
+        """Record a layer reuse / disk-cache hit / network download event for full user transparency."""
+        entry = {
+            "time": datetime.datetime.now().strftime("%H:%M:%S"),
+            "action": action,  # 'reused_map' | 'disk_cache' | 'downloaded'
+            "label": label,
+            "layer_key": layer_key,
+            "scope": scope,
+            "size_bytes": int(size_bytes),
+            "path": str(path),
+            "url": url,
+        }
+        with self._log_lock:
+            self.activity_log.append(entry)
+            if len(self.activity_log) > 250:
+                self.activity_log = self.activity_log[-250:]
+
+    def get_activity_log(self) -> List[Dict[str, Any]]:
+        with self._log_lock:
+            return list(self.activity_log)
+
+    # ------------------------------------------------------------------
+    # HTTP & Cache Helpers (Readable Paths + Legacy Hash Compatibility)
+    # ------------------------------------------------------------------
 
     def _default_get_bytes(self, url: str, timeout: int) -> bytes:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         ctx = ssl.create_default_context()
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             return resp.read()
+
+    def _candidate_cache_paths(
+        self,
+        url: str,
+        *,
+        cache_subdir: str,
+        suffix: str,
+        slug: str = "",
+    ) -> Tuple[Path, Path]:
+        """Return (preferred_path, legacy_hash_path) so old hash caches are reused seamlessly."""
+        digest = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        subdir = self.cache_dir / cache_subdir
+        legacy = subdir / f"{digest[:24]}{suffix}"
+        safe_slug = _safe_cache_slug(slug)
+        preferred = subdir / f"{safe_slug}__{digest[:12]}{suffix}" if safe_slug else legacy
+        return preferred, legacy
+
+    def _find_cached_file(
+        self,
+        url: str,
+        *,
+        cache_subdir: str,
+        suffix: str,
+        slug: str = "",
+    ) -> Optional[Path]:
+        preferred, legacy = self._candidate_cache_paths(
+            url, cache_subdir=cache_subdir, suffix=suffix, slug=slug
+        )
+        for cand in (preferred, legacy):
+            if cand.is_file() and cand.stat().st_size > 0:
+                return cand
+        return None
 
     def fetch_bytes(
         self,
@@ -324,16 +523,19 @@ class CoreStackStacClient:
         use_cache: bool = True,
         cache_subdir: str = "http",
         suffix: str = ".bin",
+        slug: str = "",
         max_bytes: int = 120 * 1024 * 1024,
-    ) -> Tuple[bytes, Optional[Path]]:
+        return_cache_hit: bool = False,
+    ):
         cache_path: Optional[Path] = None
         if use_cache:
-            digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24]
-            subdir = self.cache_dir / cache_subdir
-            subdir.mkdir(parents=True, exist_ok=True)
-            cache_path = subdir / f"{digest}{suffix}"
-            if cache_path.is_file() and cache_path.stat().st_size > 0:
-                return cache_path.read_bytes(), cache_path
+            existing = self._find_cached_file(url, cache_subdir=cache_subdir, suffix=suffix, slug=slug)
+            if existing is not None:
+                data = existing.read_bytes()
+                return (data, existing, True) if return_cache_hit else (data, existing)
+            preferred, _ = self._candidate_cache_paths(url, cache_subdir=cache_subdir, suffix=suffix, slug=slug)
+            preferred.parent.mkdir(parents=True, exist_ok=True)
+            cache_path = preferred
 
         fetcher = self._http_get_bytes or self._default_get_bytes
         data = fetcher(url, self.timeout)
@@ -351,7 +553,7 @@ class CoreStackStacClient:
                 except OSError:
                     pass
                 raise
-        return data, cache_path
+        return (data, cache_path, False) if return_cache_hit else (data, cache_path)
 
     def fetch_json(self, url: str, *, use_cache: bool = True) -> Dict[str, Any]:
         raw, _ = self.fetch_bytes(url, use_cache=use_cache, cache_subdir="stac_json", suffix=".json")
@@ -384,6 +586,60 @@ class CoreStackStacClient:
                 return alt_url, self.fetch_json(alt_url, use_cache=use_cache)
             raise primary_exc
 
+    # ------------------------------------------------------------------
+    # Cache Inspection Helpers (for UI '[Cached]' badges & pre-flight)
+    # ------------------------------------------------------------------
+
+    def is_item_data_cached(
+        self,
+        item: ParsedStacItem,
+        *,
+        bbox: Optional[Sequence[float]] = None,
+    ) -> Optional[Path]:
+        if not item.data_href:
+            return None
+        if item.is_raster:
+            return self._find_cached_file(
+                item.data_href, cache_subdir="rasters", suffix=".tif", slug=item.item_id
+            )
+        suffix = ".gpkg" if "geopackage" in item.data_media_type.lower() or item.data_href.lower().endswith(".gpkg") else ".geojson"
+        # Full-block cached file always satisfies any bbox-clipped request too!
+        full_hit = self._find_cached_file(item.data_href, cache_subdir="vectors", suffix=suffix, slug=item.item_id)
+        if full_hit is not None:
+            return full_hit
+        if bbox is not None and len(bbox) == 4 and "service=wfs" in item.data_href.lower():
+            qb = quantize_bbox(bbox)
+            bbox_str = f"{qb[0]},{qb[1]},{qb[2]},{qb[3]},EPSG:4326"
+            qurl = with_query_params(item.data_href, bbox=bbox_str, srsName="EPSG:4326")
+            return self._find_cached_file(qurl, cache_subdir="vectors", suffix=suffix, slug=item.item_id)
+        return None
+
+    def cached_info_for_ref(self, ref: StacItemRef) -> Tuple[bool, int]:
+        """Check locally (0 network I/O) whether a StacItemRef's data asset is already cached on disk."""
+        item = self._inline_items_cache.get(ref.href)
+        if item is None:
+            jpath = self._find_cached_file(ref.href, cache_subdir="stac_json", suffix=".json")
+            if jpath is None:
+                return (False, 0)
+            try:
+                doc = parse_json_lenient(jpath.read_text(encoding="utf-8", errors="replace"))
+                item = parse_stac_item_doc(doc, ref.href)
+            except Exception:
+                return (False, 0)
+        dpath = self.is_item_data_cached(item)
+        if dpath is not None and dpath.is_file():
+            return (True, dpath.stat().st_size)
+        return (False, 0)
+
+    def is_series_cached(self, series: StacLayerSeries, year_sel: str = "latest") -> Tuple[bool, int]:
+        ref = series.items_by_year.get(year_sel) if year_sel not in ("latest", "all") else series.latest_item()
+        ref = ref or series.latest_item()
+        return self.cached_info_for_ref(ref)
+
+    # ------------------------------------------------------------------
+    # Live Collection & Item Fetching (Static + STAC FastAPI Union)
+    # ------------------------------------------------------------------
+
     def fetch_block_collection(
         self,
         collection_url: str,
@@ -391,25 +647,38 @@ class CoreStackStacClient:
         state: str = "",
         district: str = "",
         block: str = "",
+        api_collection_id: str = "",
         metadata_registry: Optional[Dict[str, Any]] = None,
         use_cache: bool = True,
+        include_api_union: bool = False,
     ) -> Tuple[Dict[str, Any], List[StacLayerSeries]]:
-        """Fetch a tehsil/block STAC collection and group items into multi-year StacLayerSeries."""
-        resolved_url, doc = self.fetch_json_with_failover(collection_url, use_cache=use_cache)
-        layers_meta = (metadata_registry or {}).get("layers") or {}
+        """Fetch a tehsil/block (or Pan-India) collection and group items into StacLayerSeries.
+
+        Automatically unions newly published layers from CoRE Stack's live STAC FastAPI when
+        requested or when a newly published block exists only on STAC FastAPI.
+        """
+        doc: Dict[str, Any] = {}
         series_map: Dict[str, StacLayerSeries] = {}
 
-        for link in doc.get("links") or []:
-            if link.get("rel") != "item":
-                continue
-            item_url = resolve_stac_href(resolved_url, link.get("href", ""))
-            stem = Path(urllib.parse.urlsplit(item_url).path).stem
-            stripped = strip_block_prefix(stem, state=state, district=district, block=block)
+        def _add_ref(
+            item_id: str,
+            item_url: str,
+            *,
+            item_title: str = "",
+            keywords: Optional[Sequence[str]] = None,
+            parsed_item: Optional[ParsedStacItem] = None,
+        ) -> None:
+            stripped = strip_block_prefix(item_id, state=state, district=district, block=block)
             layer_key, year = parse_layer_key_and_year(stripped)
-            meta = layers_meta.get(layer_key) or {}
-            display_name = meta.get("display_name") or layer_key.replace("_", " ").title()
-            theme = meta.get("theme") or "General"
-            ltype = meta.get("layer_type") or ("raster" if "raster" in layer_key.lower() else "vector")
+            display_name, theme, ltype = infer_theme_and_display_name(
+                layer_key,
+                item_title=item_title,
+                keywords=keywords,
+                metadata_registry=metadata_registry,
+            )
+            if parsed_item is not None:
+                ltype = "raster" if parsed_item.is_raster else "vector"
+                self._inline_items_cache[item_url] = parsed_item
 
             if layer_key not in series_map:
                 series_map[layer_key] = StacLayerSeries(
@@ -418,23 +687,77 @@ class CoreStackStacClient:
                     theme=theme,
                     layer_type=ltype,
                 )
-            ref = StacItemRef(
-                item_id=stem,
-                layer_key=layer_key,
-                year=year,
-                href=item_url,
-                title=f"{display_name} ({year})" if year else display_name,
-                layer_type=ltype,
-                theme=theme,
-            )
-            series_map[layer_key].items_by_year[year or "default"] = ref
+            yr_key = year or "default"
+            if yr_key not in series_map[layer_key].items_by_year:
+                series_map[layer_key].items_by_year[yr_key] = StacItemRef(
+                    item_id=item_id,
+                    layer_key=layer_key,
+                    year=year,
+                    href=item_url,
+                    title=f"{display_name} ({year})" if year else display_name,
+                    layer_type=ltype,
+                    theme=theme,
+                )
+
+        # 1. Static collection (primary CloudFront -> S3 mirror)
+        static_err: Optional[Exception] = None
+        if collection_url:
+            try:
+                resolved_url, doc = self.fetch_json_with_failover(collection_url, use_cache=use_cache)
+                for link in doc.get("links") or []:
+                    if link.get("rel") != "item":
+                        continue
+                    item_url = resolve_stac_href(resolved_url, link.get("href", ""))
+                    stem = Path(urllib.parse.urlsplit(item_url).path).stem
+                    _add_ref(stem, item_url)
+            except Exception as exc:
+                static_err = exc
+
+        # 2. Live STAC FastAPI union (when static failed OR include_api_union=True for live refresh)
+        api_cid = (api_collection_id or block or "").strip()
+        if api_cid and self.api_root_url and (static_err is not None or include_api_union):
+            api_items_url = f"{self.api_root_url}/collections/{urllib.parse.quote(api_cid)}/items?limit=250"
+            try:
+                api_doc = self.fetch_json(api_items_url, use_cache=use_cache)
+                if not doc:
+                    doc = api_doc
+                for feat in api_doc.get("features") or []:
+                    fid = str(feat.get("id") or "")
+                    if not fid:
+                        continue
+                    self_href = next(
+                        (
+                            resolve_stac_href(api_items_url, l.get("href", ""))
+                            for l in (feat.get("links") or [])
+                            if l.get("rel") == "self" and l.get("href")
+                        ),
+                        f"{self.api_root_url}/collections/{urllib.parse.quote(api_cid)}/items/{urllib.parse.quote(fid)}",
+                    )
+                    parsed = parse_stac_item_doc(feat, self_href)
+                    _add_ref(
+                        fid,
+                        self_href,
+                        item_title=parsed.title,
+                        keywords=parsed.keywords,
+                        parsed_item=parsed,
+                    )
+            except Exception:
+                if static_err is not None and not series_map:
+                    raise static_err
+
+        if static_err is not None and not series_map:
+            raise static_err
 
         series_list = sorted(series_map.values(), key=lambda s: (s.theme.lower(), s.display_name.lower()))
         return doc, series_list
 
     def fetch_item(self, item_url: str, *, use_cache: bool = True) -> ParsedStacItem:
+        if use_cache and item_url in self._inline_items_cache:
+            return self._inline_items_cache[item_url]
         resolved_url, doc = self.fetch_json_with_failover(item_url, use_cache=use_cache)
-        return parse_stac_item_doc(doc, resolved_url)
+        parsed = parse_stac_item_doc(doc, resolved_url)
+        self._inline_items_cache[item_url] = parsed
+        return parsed
 
     def download_item_data(
         self,
@@ -442,40 +765,95 @@ class CoreStackStacClient:
         *,
         bbox: Optional[Sequence[float]] = None,
         use_cache: bool = True,
+        layer_key: str = "",
+        scope: str = "",
     ) -> Path:
         """Download a STAC item's vector or raster data asset to local cache and return file Path."""
         if not item.data_href:
             raise ValueError(f"STAC item '{item.item_id}' has no direct data asset href.")
         url = item.data_href
+        label = item.title or item.item_id
+        slug = item.item_id or layer_key
+
         if item.is_raster:
-            _, path = self.fetch_bytes(
+            raw, path, was_cached = self.fetch_bytes(
                 url,
                 use_cache=use_cache,
                 cache_subdir="rasters",
                 suffix=".tif",
+                slug=slug,
                 max_bytes=200 * 1024 * 1024,
+                return_cache_hit=True,
             )
             assert path is not None
+            self.record_activity(
+                action="disk_cache" if was_cached else "downloaded",
+                label=label,
+                layer_key=layer_key,
+                scope=scope,
+                size_bytes=len(raw),
+                path=str(path),
+                url=url,
+            )
+            if not was_cached:
+                self._update_cache_manifest(
+                    path, label=label, layer_key=layer_key, scope=scope, url=url, size_bytes=len(raw)
+                )
             return path
 
-        # Vector asset (GeoJSON / GeoPackage / FlatGeobuf)
-        if bbox is not None and len(bbox) == 4 and "service=wfs" in url.lower():
-            bbox_str = f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]},EPSG:4326"
-            url = with_query_params(url, bbox=bbox_str, srsName="EPSG:4326")
+        # Vector asset (GeoJSON / GeoPackage)
         suffix = ".gpkg" if "geopackage" in item.data_media_type.lower() or url.lower().endswith(".gpkg") else ".geojson"
-        raw, path = self.fetch_bytes(
+        if bbox is not None and len(bbox) == 4 and "service=wfs" in url.lower():
+            # Reuse unclipped full-block file if already cached locally -> zero extra download!
+            if use_cache:
+                full_cached = self._find_cached_file(url, cache_subdir="vectors", suffix=suffix, slug=slug)
+                if full_cached is not None:
+                    self.record_activity(
+                        action="disk_cache",
+                        label=label,
+                        layer_key=layer_key,
+                        scope=scope,
+                        size_bytes=full_cached.stat().st_size,
+                        path=str(full_cached),
+                        url=url,
+                    )
+                    return full_cached
+            qb = quantize_bbox(bbox)
+            bbox_str = f"{qb[0]},{qb[1]},{qb[2]},{qb[3]},EPSG:4326"
+            url = with_query_params(url, bbox=bbox_str, srsName="EPSG:4326")
+
+        raw, path, was_cached = self.fetch_bytes(
             url,
             use_cache=use_cache,
             cache_subdir="vectors",
             suffix=suffix,
+            slug=slug,
             max_bytes=150 * 1024 * 1024,
+            return_cache_hit=True,
         )
         if suffix == ".geojson":
-            # Guard against OGC XML ServiceExceptionReport masquerading as HTTP 200
             head = raw[:120].lstrip()
             if head.startswith(b"<"):
+                if path is not None and path.is_file():
+                    try:
+                        path.unlink()
+                    except OSError:
+                        pass
                 raise ValueError(f"Server returned XML exception instead of GeoJSON for {item.item_id}")
         assert path is not None
+        self.record_activity(
+            action="disk_cache" if was_cached else "downloaded",
+            label=label,
+            layer_key=layer_key,
+            scope=scope,
+            size_bytes=len(raw),
+            path=str(path),
+            url=url,
+        )
+        if not was_cached:
+            self._update_cache_manifest(
+                path, label=label, layer_key=layer_key, scope=scope, url=url, size_bytes=len(raw)
+            )
         return path
 
     def download_item_qml(
@@ -519,23 +897,169 @@ class CoreStackStacClient:
         except Exception:
             return None
 
-    def clear_cache(self) -> int:
+    def clear_cache_detailed(self) -> Dict[str, int]:
         removed = 0
+        freed = 0
+        locked = 0
         if not self.cache_dir.exists():
-            return 0
-        for p in self.cache_dir.rglob("*"):
-            if p.is_file():
-                try:
-                    p.unlink()
-                    removed += 1
-                except OSError:
-                    pass
-        return removed
+            return {"removed_files": 0, "freed_bytes": 0, "locked_files": 0}
+        manifest = self.load_cache_manifest()
+        for p in list(self.cache_dir.rglob("*")):
+            if not p.is_file() or p.name in ("stac_catalog_index.json", "cache_manifest.json"):
+                continue
+            sz = p.stat().st_size
+            try:
+                p.unlink()
+                removed += 1
+                freed += sz
+                rel = str(p.relative_to(self.cache_dir).as_posix())
+                manifest.pop(rel, None)
+            except OSError:
+                locked += 1
+        try:
+            self.manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+        self._inline_items_cache.clear()
+        return {"removed_files": removed, "freed_bytes": freed, "locked_files": locked}
+
+    def clear_cache(self) -> int:
+        return self.clear_cache_detailed()["removed_files"]
 
     def cache_size_bytes(self) -> int:
         if not self.cache_dir.exists():
             return 0
         return sum(p.stat().st_size for p in self.cache_dir.rglob("*") if p.is_file())
+
+    # ------------------------------------------------------------------
+    # Fast Live Hybrid Sync (STAC FastAPI + Pan-India Static Root, ~1.5s)
+    # ------------------------------------------------------------------
+
+    def sync_live_collections_fast(
+        self,
+        existing_index: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Fast (~1.5s) live discovery merging all STAC FastAPI collections + Pan-India catalog."""
+        base_blocks = list((existing_index or {}).get("blocks") or [])
+        by_key: Dict[Tuple[str, str, str], Dict[str, Any]] = {
+            (b["state"].lower(), b["district"].lower(), b["block"].lower()): dict(b)
+            for b in base_blocks
+            if b.get("state") and b.get("district") and b.get("block")
+        }
+        pan_india_by_id: Dict[str, Dict[str, Any]] = {
+            str(c.get("id")): dict(c)
+            for c in ((existing_index or {}).get("pan_india_collections") or [])
+            if c.get("id")
+        }
+
+        primary_base = self.primary_root_url.rsplit("/", 1)[0]
+        added_blocks = 0
+
+        # 1. Paginate live STAC FastAPI /collections (4 fast requests cover 750-1,000+ collections)
+        if self.api_root_url:
+            offset = 0
+            limit = 250
+            for _ in range(12):  # safety cap: up to 3,000 collections
+                url = f"{self.api_root_url}/collections?limit={limit}&offset={offset}"
+                try:
+                    doc = self.fetch_json(url, use_cache=False)
+                except Exception:
+                    break
+                cols = doc.get("collections") or []
+                if not cols:
+                    break
+                for c in cols:
+                    cid = str(c.get("id") or "").strip()
+                    kws = [str(k).strip() for k in (c.get("keywords") or []) if str(k).strip()]
+                    # Block collections carry [..., <block>, <district>, <state>] (len >= 6)
+                    if len(kws) >= 6:
+                        blk_slug = kws[-3].lower().replace(" ", "_")
+                        dst_slug = kws[-2].lower().replace(" ", "_")
+                        st_slug = kws[-1].lower().replace(" ", "_")
+                        key = (st_slug, dst_slug, blk_slug)
+                        bbox = extract_collection_bbox(c, require_india_block=True)
+                        if key in by_key:
+                            by_key[key]["api_collection_id"] = cid
+                            if by_key[key].get("bbox") is None and bbox is not None:
+                                by_key[key]["bbox"] = [round(x, 6) for x in bbox]
+                        else:
+                            lat = lon = olc = digi = cs_handle = None
+                            if bbox is not None:
+                                lon = round((bbox[0] + bbox[2]) / 2.0, 6)
+                                lat = round((bbox[1] + bbox[3]) / 2.0, 6)
+                                codes = build_corestack_handle("TEH", lat, lon, f"{st_slug}.{dst_slug}.{blk_slug}")
+                                olc, digi, cs_handle = codes["olc"], codes["digipin"], codes["cs_handle"]
+                            by_key[key] = {
+                                "state": st_slug,
+                                "district": dst_slug,
+                                "block": blk_slug,
+                                "collection_url": f"{primary_base}/tehsil_wise/{st_slug}/{dst_slug}/{blk_slug}/collection.json",
+                                "api_collection_id": cid,
+                                "bbox": [round(x, 6) for x in bbox] if bbox else None,
+                                "lat": lat,
+                                "lon": lon,
+                                "olc": olc,
+                                "digipin": digi,
+                                "cs_handle": cs_handle,
+                                "item_count": 0,
+                                "layer_keys": [],
+                            }
+                            added_blocks += 1
+                if len(cols) < limit:
+                    break
+                offset += limit
+
+        # 2. Check root catalog for any newly published PanIndiaCatalogs collections
+        try:
+            root_url, root_doc = self.fetch_root_catalog(use_cache=False)
+            pi_link = next(
+                (
+                    resolve_stac_href(root_url, l["href"])
+                    for l in (root_doc.get("links") or [])
+                    if l.get("rel") == "child" and "PanIndiaCatalogs" in str(l.get("href", ""))
+                ),
+                None,
+            )
+            if pi_link:
+                _, pi_doc = self.fetch_json_with_failover(pi_link, use_cache=False)
+                for l in pi_doc.get("links") or []:
+                    if l.get("rel") != "child":
+                        continue
+                    curl = resolve_stac_href(pi_link, l["href"])
+                    cid = Path(urllib.parse.urlsplit(curl).path).parts[-2]
+                    if cid not in pan_india_by_id:
+                        pan_india_by_id[cid] = {
+                            "id": cid,
+                            "title": str(l.get("title") or cid.replace("_", " ").title()),
+                            "description": "",
+                            "collection_url": curl,
+                            "item_count": 0,
+                            "items": [],
+                        }
+        except Exception:
+            pass
+
+        merged_blocks = sorted(by_key.values(), key=lambda b: (b["state"], b["district"], b["block"]))
+        merged_pi = sorted(pan_india_by_id.values(), key=lambda c: str(c.get("title", "")).lower())
+        states_set = {b["state"] for b in merged_blocks}
+        districts_set = {(b["state"], b["district"]) for b in merged_blocks}
+
+        return {
+            "schema_version": "1.1",
+            "stac_root_url": self.primary_root_url,
+            "mirror_root_url": self.mirror_root_url,
+            "api_root_url": self.api_root_url,
+            "synced_at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "newly_discovered_blocks": added_blocks,
+            "counts": {
+                "states": len(states_set),
+                "districts": len(districts_set),
+                "blocks": len(merged_blocks),
+                "pan_india_collections": len(merged_pi),
+            },
+            "pan_india_collections": merged_pi,
+            "blocks": merged_blocks,
+        }
 
     def crawl_live_stac_index(
         self,
@@ -543,7 +1067,7 @@ class CoreStackStacClient:
         max_workers: int = 16,
         progress_cb: Optional[Callable[[str, int, int], None]] = None,
     ) -> Dict[str, Any]:
-        """Crawl live STAC catalog (PanIndiaCatalogs + tehsil_wise) into a compact spatial index."""
+        """Crawl full static STAC catalog + union with live STAC FastAPI into a complete spatial index."""
         root_url, root_doc = self.fetch_root_catalog(use_cache=False)
         child_links = {
             Path(urllib.parse.urlsplit(resolve_stac_href(root_url, l["href"])).path).parts[-2]: resolve_stac_href(
@@ -664,7 +1188,6 @@ class CoreStackStacClient:
                         if l.get("rel") == "item"
                     ]
                     bbox = extract_collection_bbox(bdoc, require_india_block=True)
-                    # Fix bogus projected or Null-Island [0,0,...] collection bboxes via item lookup!
                     if bbox is None and item_links:
                         for candidate_url in item_links[:8]:
                             try:
@@ -687,20 +1210,18 @@ class CoreStackStacClient:
                             for iu in item_links
                         }
                     )
-                    lat = lon = None
-                    olc = digi = cs_handle = None
+                    lat = lon = olc = digi = cs_handle = None
                     if bbox is not None:
                         lon = round((bbox[0] + bbox[2]) / 2.0, 6)
                         lat = round((bbox[1] + bbox[3]) / 2.0, 6)
                         codes = build_corestack_handle("TEH", lat, lon, f"{st_slug}.{dt_slug}.{b_slug}")
-                        olc = codes["olc"]
-                        digi = codes["digipin"]
-                        cs_handle = codes["cs_handle"]
+                        olc, digi, cs_handle = codes["olc"], codes["digipin"], codes["cs_handle"]
                     return {
                         "state": st_slug,
                         "district": dt_slug,
                         "block": b_slug,
                         "collection_url": resolved,
+                        "api_collection_id": b_slug,
                         "bbox": [round(x, 6) for x in bbox] if bbox else None,
                         "lat": lat,
                         "lon": lon,
@@ -718,7 +1239,7 @@ class CoreStackStacClient:
                 for res in ex.map(_fetch_block, block_entries):
                     done += 1
                     if progress_cb and (done % 25 == 0 or done == total_blocks):
-                        progress_cb(f"Indexing STAC blocks ({done}/{total_blocks})", done, total_blocks)
+                        progress_cb(f"Indexing landscapes ({done}/{total_blocks})", done, total_blocks)
                     if res is not None:
                         states_set.add(res["state"])
                         districts_set.add((res["state"], res["district"]))
@@ -726,8 +1247,8 @@ class CoreStackStacClient:
 
             blocks_out.sort(key=lambda b: (b["state"], b["district"], b["block"]))
 
-        return {
-            "schema_version": "1.0",
+        base_idx = {
+            "schema_version": "1.1",
             "stac_root_url": root_url,
             "mirror_root_url": self.mirror_root_url,
             "counts": {
@@ -739,3 +1260,5 @@ class CoreStackStacClient:
             "pan_india_collections": pan_india_cols,
             "blocks": blocks_out,
         }
+        # Union with any additional blocks published on live STAC FastAPI
+        return self.sync_live_collections_fast(base_idx)

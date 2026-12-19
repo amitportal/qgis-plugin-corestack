@@ -1,54 +1,70 @@
 """Native PyQGIS desktop integrations for CoRE Stack Explorer.
 
 Harnesses QGIS desktop capabilities directly on loaded CoRE Stack & user layers:
-  1. Custom AOI / Polygon Zonal Landscape & CLART Breakdown (QgsRasterDataProvider.block + QgsGeometryEngine)
-  2. Programmable NRM Intervention Site Suitability Layer Generator
-  3. Native QGIS Temporal Controller Configuration (QgsDateTimeRange for 2017-2025 agricultural years)
-  4. Print-Ready Watershed Planning Map Layout Composer (QgsPrintLayout -> Layout Designer)
-  5. Styled Memory Vector Layer Builders for Watershed Stress Diagnostics & Ridge-to-Valley Flow Chains
+  1. Custom AOI / Polygon Zonal Landscape & CLART Breakdown (fast spatial index + future STAC raster support)
+  2. All-Geometry Styled Memory Layer Builder with in-place replacement (zero duplicate analytical layers)
+  3. Programmable NRM Presets + Custom Multi-Layer Raster Suitability Mapper
+  4. Interactive Vector Indicator Explorer, Distribution Histogram, 1-Click Choropleth & Extreme Selector
+  5. Native QGIS Temporal Controller Configuration (QgsDateTimeRange for 2017-2026 agricultural years)
+  6. Print-Ready Watershed Planning Map Layout Composer (Qt5/Qt6 safe + vectorized CoRE Stack logo)
 """
 
 from __future__ import annotations
 
 import html as html_lib
+import json
 import math
+import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import qgis.core as _qgis_core
 from qgis.core import (
     QgsCategorizedSymbolRenderer,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsDateTimeRange,
     QgsFeature,
+    QgsFeatureRequest,
     QgsField,
     QgsFillSymbol,
     QgsGeometry,
+    QgsGraduatedSymbolRenderer,
     QgsLayoutItemLabel,
     QgsLayoutItemLegend,
     QgsLayoutItemMap,
     QgsLayoutItemScaleBar,
     QgsLayoutPoint,
     QgsLayoutSize,
+    QgsLineSymbol,
+    QgsMarkerSymbol,
     QgsPointXY,
     QgsPrintLayout,
     QgsProject,
     QgsRasterLayer,
     QgsRectangle,
     QgsRendererCategory,
+    QgsRendererRange,
     QgsUnitTypes,
     QgsVectorLayer,
+    QgsWkbTypes,
 )
 from qgis.PyQt.QtCore import QDate, QDateTime, QTime, QVariant
 from qgis.PyQt.QtGui import QColor, QFont
 
 from .core import (
     NRM_SUITABILITY_PRESETS,
+    compute_custom_raster_rule_grid,
     compute_nrm_suitability_grid,
+    compute_numeric_distribution,
     extract_year_from_layer_name,
+    html_chart_img,
     html_horizontal_bars,
     infer_corestack_layer_key,
     interpret_raster_value,
+    render_histogram_png_base64,
 )
+
+_CHOROPLETH_RAMP = ("#eff3ff", "#bdd7e7", "#6baed6", "#3182bd", "#08519c")
 
 
 def _approx_pixel_area_ha(dx_deg: float, dy_deg: float, lat_deg: float) -> float:
@@ -92,7 +108,6 @@ def _sample_raster_grid_for_extent(
         except Exception:
             pass
 
-    # Portable fallback via provider.sample()
     if hasattr(dp, "sample"):
         dx = rect_l.width() / float(max(1, cols))
         dy = rect_l.height() / float(max(1, rows))
@@ -104,6 +119,19 @@ def _sample_raster_grid_for_extent(
                 if ok and val is not None and math.isfinite(float(val)):
                     grid[r][c] = float(val)
     return grid
+
+
+def _read_layer_stac_classes(layer) -> Optional[List[Dict[str, Any]]]:
+    if not hasattr(layer, "customProperty"):
+        return None
+    raw = layer.customProperty("corestack/classification_json", "")
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(str(raw))
+        return parsed if isinstance(parsed, list) else None
+    except Exception:
+        return None
 
 
 def compute_polygon_aoi_breakdown_qgis(
@@ -122,7 +150,11 @@ def compute_polygon_aoi_breakdown_qgis(
         else None
     )
 
-    feats = list(aoi_layer.selectedFeatures()) if (selected_only and hasattr(aoi_layer, "selectedFeatures")) else list(aoi_layer.getFeatures())
+    feats = (
+        list(aoi_layer.selectedFeatures())
+        if (selected_only and hasattr(aoi_layer, "selectedFeatures"))
+        else list(aoi_layer.getFeatures())
+    )
     if not feats:
         raise ValueError("No features found in the selected AOI polygon layer.")
 
@@ -154,7 +186,6 @@ def compute_polygon_aoi_breakdown_qgis(
     center_lat = (bbox.yMinimum() + bbox.yMaximum()) / 2.0
     cell_ha = _approx_pixel_area_ha(dx, dy, center_lat)
 
-    # Pre-compute inside-polygon boolean mask (using fast GEOS prepareGeometry if available)
     engine = None
     if hasattr(QgsGeometry, "createGeometryEngine") and hasattr(union_geom, "constGet"):
         try:
@@ -195,6 +226,7 @@ def compute_polygon_aoi_breakdown_qgis(
             if prov_type in ("wms", "xyz"):
                 continue
             lkey = infer_corestack_layer_key(lname, custom_key=str(ckey or ""))
+            stac_classes = _read_layer_stac_classes(lyr)
             grid = _sample_raster_grid_for_extent(lyr, bbox, cols, rows)
             sample_vals: List[float] = [
                 grid[r][c]
@@ -205,7 +237,7 @@ def compute_polygon_aoi_breakdown_qgis(
             if not sample_vals:
                 continue
 
-            first_interp = interpret_raster_value(lkey, sample_vals[0])
+            first_interp = interpret_raster_value(lkey, sample_vals[0], stac_classes=stac_classes)
             if first_interp["categorical"]:
                 counts_by_cls: Dict[int, int] = {}
                 for v in sample_vals:
@@ -216,7 +248,7 @@ def compute_polygon_aoi_breakdown_qgis(
                 total_valid = sum(counts_by_cls.values()) or 1
                 classes_out = []
                 for iv, cnt in sorted(counts_by_cls.items(), key=lambda kv: -kv[1]):
-                    meta = interpret_raster_value(lkey, float(iv))
+                    meta = interpret_raster_value(lkey, float(iv), stac_classes=stac_classes)
                     classes_out.append(
                         {
                             "class_value": iv,
@@ -254,8 +286,15 @@ def compute_polygon_aoi_breakdown_qgis(
                 if (v_crs is not None and v_crs.isValid() and v_crs.authid() != "EPSG:4326")
                 else None
             )
+            rect_v = bbox
+            if vxform is not None:
+                try:
+                    rect_v = QgsCoordinateTransform(wgs84, v_crs, project).transformBoundingBox(bbox)
+                except Exception:
+                    rect_v = bbox
+            req = QgsFeatureRequest().setFilterRect(rect_v)
             hit_count = 0
-            for f in lyr.getFeatures():
+            for f in lyr.getFeatures(req):
                 g = QgsGeometry(f.geometry())
                 if g.isEmpty():
                     continue
@@ -302,6 +341,47 @@ def render_aoi_breakdown_html(summary: Dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
+# ---------------------------------------------------------------------------
+# All-Geometry Categorized Memory Layer Builder (Upserts in Place!)
+# ---------------------------------------------------------------------------
+
+def _detect_fc_geometry_family(features_raw: Sequence[Dict[str, Any]]) -> str:
+    for feat in features_raw:
+        gtype = ((feat.get("geometry") or {}).get("type") or "").lower()
+        if "polygon" in gtype:
+            return "Polygon"
+        if "line" in gtype:
+            return "LineString"
+        if "point" in gtype:
+            return "Point"
+    return "Polygon"
+
+
+def _geojson_to_qgs_geom(geom: Optional[Dict[str, Any]]) -> Optional[QgsGeometry]:
+    if not geom or not isinstance(geom, dict):
+        return None
+    gtype = geom.get("type")
+    coords = geom.get("coordinates") or []
+    if gtype == "Polygon" and coords:
+        return QgsGeometry.fromPolygonXY([[QgsPointXY(float(p[0]), float(p[1])) for p in ring] for ring in coords])
+    if gtype == "MultiPolygon" and coords:
+        polys = [[[QgsPointXY(float(p[0]), float(p[1])) for p in ring] for ring in poly] for poly in coords]
+        if hasattr(QgsGeometry, "fromMultiPolygonXY"):
+            return QgsGeometry.fromMultiPolygonXY(polys)
+        return QgsGeometry.fromPolygonXY(polys[0])
+    if gtype == "LineString" and coords:
+        return QgsGeometry.fromPolylineXY([QgsPointXY(float(p[0]), float(p[1])) for p in coords])
+    if gtype == "MultiLineString" and coords:
+        if hasattr(QgsGeometry, "fromMultiPolylineXY"):
+            return QgsGeometry.fromMultiPolylineXY([[QgsPointXY(float(p[0]), float(p[1])) for p in line] for line in coords])
+        return QgsGeometry.fromPolylineXY([QgsPointXY(float(p[0]), float(p[1])) for p in coords[0]])
+    if gtype == "Point" and len(coords) >= 2:
+        return QgsGeometry.fromPointXY(QgsPointXY(float(coords[0]), float(coords[1])))
+    if gtype == "MultiPoint" and coords:
+        return QgsGeometry.fromPointXY(QgsPointXY(float(coords[0][0]), float(coords[0][1])))
+    return None
+
+
 def create_categorized_memory_layer(
     name: str,
     fc: Dict[str, Any],
@@ -309,11 +389,26 @@ def create_categorized_memory_layer(
     category_field: str,
     category_colors: Dict[str, str],
     group_name: str = "CoRE Stack Analytics",
+    analytic_id: str = "",
+    replace_existing: bool = True,
 ) -> QgsVectorLayer:
-    """Create a styled categorized polygon memory layer in QGIS from a GeoJSON FeatureCollection."""
-    layer = QgsVectorLayer("Polygon?crs=EPSG:4326", name, "memory")
-    dp = layer.dataProvider()
+    """Create a styled Polygon, LineString, or Point categorized memory layer in QGIS (replacing prior runs cleanly)."""
+    project = QgsProject.instance()
+    if replace_existing and hasattr(project, "mapLayers") and hasattr(project, "removeMapLayer"):
+        for existing in list(project.mapLayers().values()):
+            if existing is None:
+                continue
+            eid = existing.customProperty("corestack/analytic_id", "") if hasattr(existing, "customProperty") else ""
+            if (analytic_id and eid == analytic_id) or (not analytic_id and existing.name() == name):
+                try:
+                    project.removeMapLayer(existing.id())
+                except Exception:
+                    pass
+
     features_raw = fc.get("features") or []
+    geom_family = _detect_fc_geometry_family(features_raw)
+    layer = QgsVectorLayer(f"{geom_family}?crs=EPSG:4326", name, "memory")
+    dp = layer.dataProvider()
 
     col_order: List[str] = []
     col_types: Dict[str, Any] = {}
@@ -334,20 +429,11 @@ def create_categorized_memory_layer(
 
     qfeats: List[QgsFeature] = []
     for feat in features_raw:
-        geom = feat.get("geometry")
-        if not geom:
+        qg = _geojson_to_qgs_geom(feat.get("geometry"))
+        if qg is None or qg.isEmpty():
             continue
         qf = QgsFeature(qfields)
-        gtype = geom.get("type")
-        coords = geom.get("coordinates") or []
-        if gtype == "Polygon" and coords:
-            qf.setGeometry(QgsGeometry.fromPolygonXY([[QgsPointXY(float(p[0]), float(p[1])) for p in ring] for ring in coords]))
-        elif gtype == "MultiPolygon" and coords:
-            polys = [[[QgsPointXY(float(p[0]), float(p[1])) for p in ring] for ring in poly] for poly in coords]
-            if hasattr(QgsGeometry, "fromMultiPolygonXY"):
-                qf.setGeometry(QgsGeometry.fromMultiPolygonXY(polys))
-            else:
-                qf.setGeometry(QgsGeometry.fromPolygonXY(polys[0]))
+        qf.setGeometry(qg)
         props = feat.get("properties") or {}
         qf.setAttributes([props.get(c) for c in col_order])
         qfeats.append(qf)
@@ -355,20 +441,30 @@ def create_categorized_memory_layer(
     if qfeats:
         dp.addFeatures(qfeats)
     layer.updateExtents()
+    if analytic_id and hasattr(layer, "setCustomProperty"):
+        layer.setCustomProperty("corestack/analytic_id", analytic_id)
 
     try:
         categories = []
         for cat_val, hex_col in category_colors.items():
-            sym = QgsFillSymbol.createSimple(
-                {"color": hex_col, "outline_color": "#1e293b", "outline_width": "0.35"}
-            )
-            sym.setOpacity(0.72)
+            if geom_family == "LineString":
+                sym = QgsLineSymbol.createSimple({"color": hex_col, "width": "1.1"})
+                sym.setOpacity(0.92)
+            elif geom_family == "Point":
+                sym = QgsMarkerSymbol.createSimple(
+                    {"color": hex_col, "outline_color": "#ffffff", "size": "3.8"}
+                )
+                sym.setOpacity(0.95)
+            else:
+                sym = QgsFillSymbol.createSimple(
+                    {"color": hex_col, "outline_color": "#1e293b", "outline_width": "0.35"}
+                )
+                sym.setOpacity(0.72)
             categories.append(QgsRendererCategory(cat_val, sym, str(cat_val)))
         layer.setRenderer(QgsCategorizedSymbolRenderer(category_field, categories))
     except Exception:
         pass
 
-    project = QgsProject.instance()
     root = project.layerTreeRoot() if hasattr(project, "layerTreeRoot") else None
     if root is not None:
         top = root.findGroup("CoRE Stack") or root.insertGroup(0, "CoRE Stack")
@@ -378,6 +474,48 @@ def create_categorized_memory_layer(
     else:
         project.addMapLayer(layer)
     return layer
+
+
+# ---------------------------------------------------------------------------
+# Programmable & Custom Multi-Layer NRM Site Suitability Layers
+# ---------------------------------------------------------------------------
+
+def _score_grid_to_fc(
+    score_grid: List[List[int]],
+    extent_wgs84: QgsRectangle,
+    preset_id: str,
+) -> Tuple[Dict[str, Any], float]:
+    rows = len(score_grid)
+    cols = len(score_grid[0]) if rows else 0
+    dx = max(1e-6, extent_wgs84.width()) / float(max(1, cols))
+    dy = max(1e-6, extent_wgs84.height()) / float(max(1, rows))
+    cell_ha = round(_approx_pixel_area_ha(dx, dy, (extent_wgs84.yMinimum() + extent_wgs84.yMaximum()) / 2.0), 3)
+    feats: List[Dict[str, Any]] = []
+    for r in range(rows):
+        y1 = extent_wgs84.yMaximum() - r * dy
+        y0 = y1 - dy
+        for c in range(cols):
+            tier = score_grid[r][c]
+            if tier <= 0:
+                continue
+            x0 = extent_wgs84.xMinimum() + c * dx
+            x1 = x0 + dx
+            feats.append(
+                {
+                    "type": "Feature",
+                    "properties": {
+                        "suitability": "High Priority" if tier == 2 else "Moderate Priority",
+                        "tier": tier,
+                        "preset": preset_id,
+                        "cell_ha": cell_ha,
+                    },
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]],
+                    },
+                }
+            )
+    return {"type": "FeatureCollection", "features": feats}, cell_ha
 
 
 def run_nrm_suitability_layer_qgis(
@@ -419,53 +557,228 @@ def run_nrm_suitability_layer_qgis(
         )
 
     score_grid, counts = compute_nrm_suitability_grid(preset_id, grids)
-    dx = width_deg / float(cols)
-    dy = height_deg / float(rows)
-    cell_ha = round(_approx_pixel_area_ha(dx, dy, (extent_wgs84.yMinimum() + extent_wgs84.yMaximum()) / 2.0), 3)
-
+    fc, cell_ha = _score_grid_to_fc(score_grid, extent_wgs84, preset_id)
     preset_meta = NRM_SUITABILITY_PRESETS.get(preset_id, {"title": preset_id, "criteria": ""})
-    feats: List[Dict[str, Any]] = []
-    for r in range(rows):
-        y1 = extent_wgs84.yMaximum() - r * dy
-        y0 = y1 - dy
-        for c in range(cols):
-            tier = score_grid[r][c]
-            if tier <= 0:
-                continue
-            x0 = extent_wgs84.xMinimum() + c * dx
-            x1 = x0 + dx
-            label = "High Priority" if tier == 2 else "Moderate Priority"
-            feats.append(
-                {
-                    "type": "Feature",
-                    "properties": {
-                        "suitability": label,
-                        "tier": tier,
-                        "preset": preset_id,
-                        "cell_ha": cell_ha,
-                    },
-                    "geometry": {
-                        "type": "Polygon",
-                        "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]],
-                    },
-                }
-            )
 
     layer = create_categorized_memory_layer(
         preset_meta["title"],
-        {"type": "FeatureCollection", "features": feats},
+        fc,
         category_field="suitability",
         category_colors={"High Priority": "#15803d", "Moderate Priority": "#f59e0b"},
         group_name="NRM Planning & Suitability",
+        analytic_id=f"suitability:{preset_id}",
+        replace_existing=True,
     )
     return layer, {
         "preset": preset_meta,
         "used_layers": used_layers,
         "high_ha": round(counts["high"] * cell_ha, 2),
         "moderate_ha": round(counts["moderate"] * cell_ha, 2),
-        "candidate_cells": len(feats),
+        "candidate_cells": len(fc["features"]),
     }
 
+
+def run_custom_suitability_layer_qgis(
+    layer_a: QgsRasterLayer,
+    rule_a: str,
+    extent_wgs84: QgsRectangle,
+    *,
+    layer_b: Optional[QgsRasterLayer] = None,
+    rule_b: str = "",
+    grid_dim: int = 85,
+) -> Tuple[QgsVectorLayer, Dict[str, Any]]:
+    """Intersect any 1-2 loaded QGIS rasters (including brand-new STAC rasters) with custom class/range rules."""
+    width_deg = max(1e-6, extent_wgs84.width())
+    height_deg = max(1e-6, extent_wgs84.height())
+    aspect = width_deg / height_deg
+    cols = grid_dim if aspect >= 1.0 else max(20, int(round(grid_dim * aspect)))
+    rows = max(20, int(round(grid_dim / aspect))) if aspect >= 1.0 else grid_dim
+
+    grids: Dict[str, List[List[Optional[float]]]] = {
+        "a": _sample_raster_grid_for_extent(layer_a, extent_wgs84, cols, rows)
+    }
+    rules: List[Tuple[str, str]] = [("a", rule_a)]
+    used_names = [f"{layer_a.name()} [{rule_a}]"]
+    if layer_b is not None and rule_b.strip():
+        grids["b"] = _sample_raster_grid_for_extent(layer_b, extent_wgs84, cols, rows)
+        rules.append(("b", rule_b))
+        used_names.append(f"{layer_b.name()} [{rule_b}]")
+
+    score_grid, counts = compute_custom_raster_rule_grid(rules, grids)
+    fc, cell_ha = _score_grid_to_fc(score_grid, extent_wgs84, "custom_rule")
+    title = f"Custom Suitability ({layer_a.name()[:24]})"
+    layer = create_categorized_memory_layer(
+        title,
+        fc,
+        category_field="suitability",
+        category_colors={"High Priority": "#15803d", "Moderate Priority": "#f59e0b"},
+        group_name="NRM Planning & Suitability",
+        analytic_id="suitability:custom_rule",
+        replace_existing=True,
+    )
+    return layer, {
+        "title": title,
+        "criteria": " AND ".join(used_names),
+        "used_layers": used_names,
+        "high_ha": round(counts["high"] * cell_ha, 2),
+        "moderate_ha": round(counts["moderate"] * cell_ha, 2),
+        "candidate_cells": len(fc["features"]),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Interactive Vector Indicator Explorer & 1-Click Choropleth Switcher
+# ---------------------------------------------------------------------------
+
+def _feature_display_label(feat, field_names: Sequence[str]) -> str:
+    for cand in ("village_name", "vill_name", "uid", "UID", "mws_id", "ba_id", "Work_Name", "name", "id"):
+        if cand in field_names:
+            val = feat[cand]
+            if val not in (None, ""):
+                return str(val)
+    return f"Feature #{feat.id()}" if hasattr(feat, "id") else "Feature"
+
+
+def explore_vector_indicator_qgis(
+    layer: QgsVectorLayer,
+    field_name: str,
+    *,
+    alias_label: str = "",
+) -> Dict[str, Any]:
+    """Compute summary stats, histogram PNG, top-5 & bottom-5 features for any numeric column on any vector layer."""
+    field_names = [f.name() for f in layer.fields()]
+    if field_name not in field_names:
+        raise ValueError(f"Field '{field_name}' not found in layer '{layer.name()}'.")
+
+    labeled: List[Tuple[str, float, Any]] = []
+    for feat in layer.getFeatures():
+        raw = feat[field_name]
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            fv = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(fv):
+            labeled.append((_feature_display_label(feat, field_names), fv, feat.id() if hasattr(feat, "id") else None))
+
+    dist = compute_numeric_distribution(labeled)
+    hist_b64 = render_histogram_png_base64(dist["values"]) if dist["count"] else ""
+    return {
+        "layer_id": layer.id(),
+        "layer_name": layer.name(),
+        "field_name": field_name,
+        "label": alias_label or field_name,
+        "histogram_b64": hist_b64,
+        **dist,
+    }
+
+
+def apply_indicator_choropleth_qgis(
+    layer: QgsVectorLayer,
+    field_name: str,
+    *,
+    classes: int = 5,
+) -> bool:
+    """Apply an instant 5-class quantile graduated choropleth on `field_name` for any polygon/point/line layer."""
+    vals: List[float] = []
+    for feat in layer.getFeatures():
+        raw = feat[field_name]
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            fv = float(raw)
+            if math.isfinite(fv):
+                vals.append(fv)
+        except (TypeError, ValueError):
+            continue
+    if len(vals) < 2 or min(vals) == max(vals):
+        return False
+
+    vals.sort()
+    n = len(vals)
+    k = min(len(_CHOROPLETH_RAMP), max(2, int(classes)))
+    gtype = layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.PolygonGeometry
+    ranges = []
+    for i in range(k):
+        lo = vals[int(i * (n - 1) / k)]
+        hi = vals[int((i + 1) * (n - 1) / k)]
+        if i > 0 and lo == hi:
+            continue
+        if gtype == QgsWkbTypes.LineGeometry:
+            sym = QgsLineSymbol.createSimple({"color": _CHOROPLETH_RAMP[i], "width": "0.9"})
+        elif gtype == QgsWkbTypes.PointGeometry:
+            sym = QgsMarkerSymbol.createSimple(
+                {"color": _CHOROPLETH_RAMP[i], "outline_color": "#1e293b", "size": "3.4"}
+            )
+        else:
+            sym = QgsFillSymbol.createSimple(
+                {"color": _CHOROPLETH_RAMP[i], "outline_color": "#334155", "outline_width": "0.25"}
+            )
+        sym.setOpacity(0.78)
+        ranges.append(QgsRendererRange(lo, hi, sym, f"{lo:.2f} – {hi:.2f}"))
+    if not ranges:
+        return False
+    layer.setRenderer(QgsGraduatedSymbolRenderer(field_name, ranges))
+    layer.triggerRepaint()
+    return True
+
+
+def select_indicator_extremes_qgis(
+    layer: QgsVectorLayer,
+    field_name: str,
+    *,
+    mode: str = "top20",
+) -> int:
+    """Select Top 20% or Bottom 20% features for `field_name` directly on the QGIS map canvas."""
+    pairs: List[Tuple[Any, float]] = []
+    for feat in layer.getFeatures():
+        raw = feat[field_name]
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            fv = float(raw)
+            if math.isfinite(fv):
+                pairs.append((feat.id(), fv))
+        except (TypeError, ValueError):
+            continue
+    if not pairs:
+        return 0
+    pairs.sort(key=lambda t: t[1])
+    k = max(1, int(math.ceil(len(pairs) * 0.2)))
+    ids = [fid for fid, _ in (pairs[-k:] if mode == "top20" else pairs[:k])]
+    if hasattr(layer, "selectByIds"):
+        layer.selectByIds(ids)
+    return len(ids)
+
+
+def render_indicator_explorer_html(info: Dict[str, Any]) -> str:
+    if not info.get("count"):
+        return f"<p style='color:#92400e;'>No numeric values found for '{html_lib.escape(info.get('label', ''))}'.</p>"
+    parts = [
+        "<html><body style='font-family:sans-serif;font-size:12px;color:#1e293b;'>",
+        f"<h3 style='margin:0 0 3px 0;color:#0f4c5c;'>{html_lib.escape(info['label'])}</h3>",
+        f"<div style='font-size:10.5px;color:#475569;margin-bottom:5px;'>Layer: <b>{html_lib.escape(info['layer_name'])}</b> &middot; n = {info['count']}</div>",
+        f"<div style='background:#f8fafc;border:1px solid #cbd5e1;border-radius:4px;padding:5px 7px;font-size:11px;margin-bottom:6px;'>"
+        f"<b>Min:</b> {info['min']:.2f} &middot; <b>Median:</b> {info['median']:.2f} &middot; "
+        f"<b>Mean:</b> {info['mean']:.2f} &middot; <b>Max:</b> {info['max']:.2f}</div>",
+    ]
+    if info.get("histogram_b64"):
+        parts.append(html_chart_img(info["histogram_b64"], f"Distribution across {info['count']} features ({info['min']:.2f} to {info['max']:.2f})"))
+    parts.append("<table style='width:100%;border-collapse:collapse;font-size:10.5px;'><tr><th style='text-align:left;color:#15803d;'>Highest 5</th><th style='text-align:left;color:#b91c1c;'>Lowest 5</th></tr>")
+    top5 = info.get("top5") or []
+    bot5 = info.get("bottom5") or []
+    for i in range(max(len(top5), len(bot5))):
+        t_cell = f"{html_lib.escape(top5[i][0])}: <b>{top5[i][1]:g}</b>" if i < len(top5) else ""
+        b_cell = f"{html_lib.escape(bot5[i][0])}: <b>{bot5[i][1]:g}</b>" if i < len(bot5) else ""
+        parts.append(f"<tr><td style='padding:1px 4px;border-top:1px solid #f1f5f9;'>{t_cell}</td><td style='padding:1px 4px;border-top:1px solid #f1f5f9;'>{b_cell}</td></tr>")
+    parts.append("</table></body></html>")
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Native QGIS Temporal Controller & Print-Ready Map Layout Composer
+# ---------------------------------------------------------------------------
 
 def configure_temporal_properties_on_loaded_layers(project: Optional[QgsProject] = None) -> Dict[str, Any]:
     """Configure native QGIS Temporal Controller date ranges (July 1 – June 30 agricultural year) on yearly layers."""
@@ -512,7 +825,7 @@ def create_watershed_print_layout(
     subtitle: str = "",
     summary_lines: Optional[Sequence[str]] = None,
 ) -> Optional[QgsPrintLayout]:
-    """Create a publication- & Gram-Sabha-ready A4 Landscape QgsPrintLayout and open Layout Designer."""
+    """Create a publication- & Gram-Sabha-ready A4 Landscape QgsPrintLayout with CoRE Stack logo."""
     project = QgsProject.instance()
     mgr = project.layoutManager() if hasattr(project, "layoutManager") else None
     if mgr is None:
@@ -527,48 +840,93 @@ def create_watershed_print_layout(
     layout.initializeDefaults()
     layout.setName(layout_name)
 
+    # Ensure WGS84 ellipsoid is active so EPSG:4326 maps compute metric scalebars accurately
+    if (
+        hasattr(project, "ellipsoid")
+        and hasattr(project, "setEllipsoid")
+        and (not project.ellipsoid() or str(project.ellipsoid()).upper() == "NONE")
+    ):
+        try:
+            project.setEllipsoid("WGS84")
+        except Exception:
+            pass
+
     mm = QgsUnitTypes.LayoutMillimeters
 
-    # 1. Main Map Frame (left 205 mm x 165 mm on A4 297x210 mm landscape)
+    # 1. Main Map Frame (left 205 mm x 162 mm on A4 297x210 mm landscape)
     map_item = QgsLayoutItemMap(layout)
     map_item.setRect(20, 20, 20, 20)
     map_item.attemptMove(QgsLayoutPoint(10, 24, mm))
-    map_item.attemptResize(QgsLayoutSize(205, 168, mm))
+    map_item.attemptResize(QgsLayoutSize(205, 162, mm))
     if iface and hasattr(iface, "mapCanvas"):
         map_item.setExtent(iface.mapCanvas().extent())
     if hasattr(map_item, "setFrameEnabled"):
         map_item.setFrameEnabled(True)
     layout.addLayoutItem(map_item)
 
-    # 2. Title & Subtitle Banner
+    # 2. Vectorized CoRE Stack Logo Emblem in Top-Left Header (Qt5 + Qt6 safe)
+    logo_offset_x = 10
+    QgsLayoutItemPicture = getattr(_qgis_core, "QgsLayoutItemPicture", None)
+    if QgsLayoutItemPicture is not None:
+        icons_dir = os.path.join(os.path.dirname(__file__), "icons")
+        logo_file = os.path.join(icons_dir, "icon.svg")
+        if not os.path.isfile(logo_file):
+            logo_file = os.path.join(icons_dir, "icon.png")
+        if os.path.isfile(logo_file):
+            try:
+                pic = QgsLayoutItemPicture(layout)
+                pic.setPicturePath(logo_file)
+                pic.attemptMove(QgsLayoutPoint(10, 5, mm))
+                pic.attemptResize(QgsLayoutSize(15, 15, mm))
+                layout.addLayoutItem(pic)
+                logo_offset_x = 28
+            except Exception:
+                pass
+
+    # 3. Title & Subtitle Banner (Qt5 + Qt6 safe bold font)
     title_lbl = QgsLayoutItemLabel(layout)
     title_lbl.setText(f"{title}" + (f" — {subtitle}" if subtitle else ""))
-    title_lbl.setFont(QFont("Sans Serif", 14, QFont.Bold if hasattr(QFont, "Bold") else 75))
-    title_lbl.attemptMove(QgsLayoutPoint(10, 8, mm))
-    title_lbl.attemptResize(QgsLayoutSize(277, 13, mm))
+    title_font = QFont("Sans Serif", 14)
+    if hasattr(title_font, "setBold"):
+        title_font.setBold(True)
+    title_lbl.setFont(title_font)
+    title_lbl.attemptMove(QgsLayoutPoint(logo_offset_x, 8, mm))
+    title_lbl.attemptResize(QgsLayoutSize(287 - logo_offset_x, 13, mm))
     layout.addLayoutItem(title_lbl)
 
-    # 3. Legend (right column)
+    # 4. Legend (right column — filtered to visible map layers & clipped cleanly above callout)
     legend = QgsLayoutItemLegend(layout)
     legend.setTitle("Map Legend")
     if hasattr(legend, "setLinkedMap"):
         legend.setLinkedMap(map_item)
+    if hasattr(legend, "setLegendFilterByMapEnabled"):
+        legend.setLegendFilterByMapEnabled(True)
+    if hasattr(legend, "setResizeToContents"):
+        legend.setResizeToContents(False)
     legend.attemptMove(QgsLayoutPoint(220, 24, mm))
-    legend.attemptResize(QgsLayoutSize(68, 108, mm))
+    legend.attemptResize(QgsLayoutSize(68, 104, mm))
     layout.addLayoutItem(legend)
 
-    # 4. Key Watershed Summary Callout Box (bottom-right)
+    # 5. Key Watershed Summary Callout Box (bottom-right, opaque white card)
     callout_text = "\n".join(summary_lines or ("Generated with CoRE Stack Explorer for QGIS",))
     callout = QgsLayoutItemLabel(layout)
     callout.setText(callout_text)
     callout.setFont(QFont("Sans Serif", 8))
-    callout.attemptMove(QgsLayoutPoint(220, 136, mm))
-    callout.attemptResize(QgsLayoutSize(68, 56, mm))
+    callout.attemptMove(QgsLayoutPoint(220, 134, mm))
+    callout.attemptResize(QgsLayoutSize(68, 52, mm))
+    if hasattr(callout, "setBackgroundEnabled"):
+        callout.setBackgroundEnabled(True)
+    if hasattr(callout, "setBackgroundColor"):
+        callout.setBackgroundColor(QColor("#ffffff"))
+    if hasattr(callout, "setMarginX"):
+        callout.setMarginX(2.5)
+    if hasattr(callout, "setMarginY"):
+        callout.setMarginY(2.0)
     if hasattr(callout, "setFrameEnabled"):
         callout.setFrameEnabled(True)
     layout.addLayoutItem(callout)
 
-    # 5. Metric Scale Bar
+    # 6. Metric Scale Bar (explicit clean round km segments for geographic & projected maps)
     scalebar = QgsLayoutItemScaleBar(layout)
     if hasattr(scalebar, "setLinkedMap"):
         scalebar.setLinkedMap(map_item)
@@ -578,16 +936,32 @@ def create_watershed_print_layout(
         scalebar.setUnits(QgsUnitTypes.DistanceKilometers)
     if hasattr(scalebar, "setUnitLabel"):
         scalebar.setUnitLabel("km")
-    scalebar.attemptMove(QgsLayoutPoint(14, 194, mm))
-    scalebar.attemptResize(QgsLayoutSize(70, 10, mm))
+    try:
+        ext = map_item.extent()
+        mid_lat = float(ext.center().y()) if abs(float(ext.center().y())) <= 90.0 else 22.0
+        width_km = max(1.0, float(ext.width()) * 111.32 * math.cos(math.radians(mid_lat)))
+        if width_km > 2000.0:  # already projected meters
+            width_km = float(ext.width()) / 1000.0
+        target_seg = max(0.5, width_km / 14.0)
+        seg_km = min((0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 50.0), key=lambda c: abs(c - target_seg))
+        if hasattr(scalebar, "setNumberOfSegmentsLeft"):
+            scalebar.setNumberOfSegmentsLeft(0)
+        if hasattr(scalebar, "setNumberOfSegments"):
+            scalebar.setNumberOfSegments(4)
+        if hasattr(scalebar, "setUnitsPerSegment"):
+            scalebar.setUnitsPerSegment(seg_km)
+    except Exception:
+        pass
+    scalebar.attemptMove(QgsLayoutPoint(10, 190, mm))
+    scalebar.attemptResize(QgsLayoutSize(76, 12, mm))
     layout.addLayoutItem(scalebar)
 
-    # 6. Attribution Footer
+    # 7. Attribution Footer
     footer = QgsLayoutItemLabel(layout)
     footer.setText("Source: CoRE Stack (https://core-stack.org) · CC-BY-4.0 / CC-BY-SA-4.0 · Respect Gram Sabha community governance")
     footer.setFont(QFont("Sans Serif", 7))
-    footer.attemptMove(QgsLayoutPoint(95, 197, mm))
-    footer.attemptResize(QgsLayoutSize(192, 8, mm))
+    footer.attemptMove(QgsLayoutPoint(110, 196, mm))
+    footer.attemptResize(QgsLayoutSize(178, 8, mm))
     layout.addLayoutItem(footer)
 
     mgr.addLayout(layout)

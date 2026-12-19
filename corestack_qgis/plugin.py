@@ -1,7 +1,8 @@
-"""Main PyQGIS plugin controller for CoRE Stack Explorer."""
+"""Main PyQGIS plugin controller for CoRE Stack Explorer (with smart layer deduplication)."""
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -24,12 +25,14 @@ from qgis.PyQt.QtGui import QColor, QIcon
 from qgis.PyQt.QtWidgets import QAction
 
 from .core import (
+    DEFAULT_STAC_API_URL,
     DEFAULT_STAC_ROOT_URL,
     MIRROR_STAC_ROOT_URL,
     CoreStackStacClient,
     ParsedStacItem,
     derive_wms_url_from_wcs_or_wfs,
     extract_year_from_layer_name,
+    find_enclosing_stac_blocks,
     load_stac_catalog_index,
     load_stac_metadata_registry,
 )
@@ -53,8 +56,13 @@ class CoreStackQgisPlugin:
         settings = QgsSettings()
         primary = settings.value(f"{_SETTINGS_PREFIX}/primary_stac_url", DEFAULT_STAC_ROOT_URL) or DEFAULT_STAC_ROOT_URL
         mirror = settings.value(f"{_SETTINGS_PREFIX}/mirror_stac_url", MIRROR_STAC_ROOT_URL) or MIRROR_STAC_ROOT_URL
+        api_url = settings.value(f"{_SETTINGS_PREFIX}/api_stac_url", DEFAULT_STAC_API_URL) or DEFAULT_STAC_API_URL
 
-        self.stac_client = CoreStackStacClient(primary_root_url=str(primary), mirror_root_url=str(mirror))
+        self.stac_client = CoreStackStacClient(
+            primary_root_url=str(primary),
+            mirror_root_url=str(mirror),
+            api_root_url=str(api_url),
+        )
         self.stac_index: Dict[str, Any] = load_stac_catalog_index(self.stac_client.cache_dir)
         self.metadata_registry: Dict[str, Any] = load_stac_metadata_registry()
 
@@ -68,16 +76,21 @@ class CoreStackQgisPlugin:
         self._inspect_action: Optional[QAction] = None
         self._prev_map_tool = None
 
-    def _icon(self) -> QIcon:
-        return QIcon(os.path.join(self.plugin_dir, "icons", "icon.png"))
+    def _icon(self, filename: str = "icon.png") -> QIcon:
+        path = os.path.join(self.plugin_dir, "icons", filename)
+        if not os.path.isfile(path):
+            path = os.path.join(self.plugin_dir, "icons", "icon.png")
+        return QIcon(path)
 
     def initGui(self):
-        icon = self._icon()
+        explorer_icon = self._icon("icon.png")
+        inspector_icon = self._icon("inspector_icon.png")
+
         self.dock = CoreStackDockWidget(self, self.iface.mainWindow())
         self.iface.addDockWidget(RIGHT_DOCK_AREA, self.dock)
         self.dock.hide()
 
-        open_action = QAction(icon, "CoRE Stack Explorer", self.iface.mainWindow())
+        open_action = QAction(explorer_icon, "CoRE Stack Explorer", self.iface.mainWindow())
         open_action.triggered.connect(self.toggle_dock)
         self.iface.addToolBarIcon(open_action)
         self.iface.addPluginToWebMenu(MENU_NAME, open_action)
@@ -86,7 +99,7 @@ class CoreStackQgisPlugin:
         self.map_tool = CoreStackInspectorMapTool(self.iface.mapCanvas())
         self.map_tool.coordinateClicked.connect(self.inspect_point_on_canvas)
 
-        inspect_action = QAction(icon, "CoRE Stack Inspector", self.iface.mainWindow())
+        inspect_action = QAction(inspector_icon, "CoRE Stack Inspector", self.iface.mainWindow())
         inspect_action.setCheckable(True)
         inspect_action.toggled.connect(self.set_inspect_tool_active)
         self.iface.addToolBarIcon(inspect_action)
@@ -132,12 +145,16 @@ class CoreStackQgisPlugin:
             self.dock.show()
             self.dock.raise_()
 
-    def update_stac_urls(self, primary_url: str, mirror_url: str):
+    def update_stac_urls(self, primary_url: str, mirror_url: str, api_url: str = ""):
         self.stac_client.primary_root_url = primary_url
         self.stac_client.mirror_root_url = mirror_url
+        if api_url:
+            self.stac_client.api_root_url = api_url.rstrip("/")
         settings = QgsSettings()
         settings.setValue(f"{_SETTINGS_PREFIX}/primary_stac_url", primary_url)
         settings.setValue(f"{_SETTINGS_PREFIX}/mirror_stac_url", mirror_url)
+        if api_url:
+            settings.setValue(f"{_SETTINGS_PREFIX}/api_stac_url", api_url.rstrip("/"))
 
     def set_inspect_tool_active(self, active: bool):
         canvas = self.iface.mapCanvas()
@@ -181,6 +198,14 @@ class CoreStackQgisPlugin:
         if bbox is None:
             return None
         return ((bbox[0] + bbox[2]) / 2.0, (bbox[1] + bbox[3]) / 2.0)
+
+    def find_block_at_canvas_center(self) -> Optional[Dict[str, Any]]:
+        center = self.canvas_wgs84_center()
+        if center is None:
+            return None
+        lon, lat = center
+        hits = find_enclosing_stac_blocks(lat, lon, self.stac_index, max_results=1)
+        return hits[0] if hits else None
 
     def clear_highlights(self):
         for rb in (self._rubber_band, self._point_marker):
@@ -298,8 +323,70 @@ class CoreStackQgisPlugin:
             self.dock.raise_()
             self.dock.run_inspector_at(lat, lon)
 
-    # Backwards-compatible alias
     inspect_coordinate_dossier = inspect_point_on_canvas
+
+    # ------------------------------------------------------------------
+    # Project-Level Layer Deduplication & Smart Layer Loader
+    # ------------------------------------------------------------------
+
+    def find_loaded_corestack_layer(
+        self,
+        *,
+        item_url: str = "",
+        item_id: str = "",
+        scope_id: str = "",
+        layer_key: str = "",
+        year: str = "",
+        data_path: Optional[Path] = None,
+        prefer_wms: bool = False,
+    ) -> Optional[Any]:
+        """Return an already-loaded QGIS layer matching this CoRE Stack item/scope, or None."""
+        project = QgsProject.instance()
+        if not hasattr(project, "mapLayers"):
+            return None
+        norm_path = str(Path(data_path).resolve()).lower() if data_path is not None else ""
+        yr_clean = str(year or "").strip()
+
+        for lyr in project.mapLayers().values():
+            if lyr is None or (hasattr(lyr, "isValid") and not lyr.isValid()):
+                continue
+            is_wms = (lyr.providerType() if hasattr(lyr, "providerType") else "") == "wms"
+            if prefer_wms != is_wms:
+                continue
+
+            if hasattr(lyr, "customProperty"):
+                l_url = str(lyr.customProperty("corestack/item_url", "") or "").strip()
+                l_id = str(lyr.customProperty("corestack/item_id", "") or "").strip()
+                l_scope = str(lyr.customProperty("corestack/scope_id", "") or "").strip()
+                l_key = str(lyr.customProperty("corestack/layer_key", "") or "").strip()
+                l_yr = str(lyr.customProperty("corestack/year", "") or "").strip()
+
+                if item_url and l_url and l_url == item_url:
+                    return lyr
+                if item_id and l_id and l_id == item_id:
+                    return lyr
+                if scope_id and layer_key and l_scope == scope_id and l_key == layer_key and l_yr == yr_clean:
+                    return lyr
+
+            if norm_path and hasattr(lyr, "source"):
+                try:
+                    src = str(lyr.source() or "").split("|")[0]
+                    if src and str(Path(src).resolve()).lower() == norm_path:
+                        return lyr
+                except Exception:
+                    pass
+        return None
+
+    def _reveal_layer_in_tree(self, layer) -> None:
+        project = QgsProject.instance()
+        root = project.layerTreeRoot() if hasattr(project, "layerTreeRoot") else None
+        if root is not None and hasattr(root, "findLayer"):
+            node = root.findLayer(layer.id())
+            if node is not None and hasattr(node, "setItemVisibilityChecked"):
+                try:
+                    node.setItemVisibilityChecked(True)
+                except Exception:
+                    pass
 
     def _ensure_layer_group(self, group_label: str, theme: str):
         project = QgsProject.instance()
@@ -320,9 +407,41 @@ class CoreStackQgisPlugin:
         theme: str,
         group_label: str,
         year: Optional[str] = None,
+        scope_id: str = "",
         prefer_wms: bool = False,
-    ) -> bool:
-        """Main-thread loader constructing QgsRasterLayer/QgsVectorLayer with styling, aliases, & metadata tags."""
+        force_reload: bool = False,
+    ) -> Dict[str, Any]:
+        """Main-thread loader with project-level deduplication, styling, aliases, & STAC metadata tags."""
+        yr_tag = str(year or extract_year_from_layer_name(item.item_id) or "").strip()
+        existing = self.find_loaded_corestack_layer(
+            item_url=item.item_url,
+            item_id=item.item_id,
+            scope_id=scope_id,
+            layer_key=layer_key,
+            year=yr_tag,
+            data_path=data_path,
+            prefer_wms=prefer_wms and item.is_raster,
+        )
+        project = QgsProject.instance()
+        if existing is not None:
+            if not force_reload:
+                self._reveal_layer_in_tree(existing)
+                self.stac_client.record_activity(
+                    action="reused_map",
+                    label=item.title or layer_key,
+                    layer_key=layer_key,
+                    scope=scope_id or group_label,
+                    size_bytes=data_path.stat().st_size if (data_path and data_path.is_file()) else 0,
+                    path=str(data_path or ""),
+                    url=item.item_url,
+                )
+                return {"status": "reused", "layer": existing}
+            if hasattr(project, "removeMapLayer"):
+                try:
+                    project.removeMapLayer(existing.id())
+                except Exception:
+                    pass
+
         title = item.title or layer_key
         layer = None
 
@@ -340,14 +459,35 @@ class CoreStackQgisPlugin:
                 layer = QgsVectorLayer(str(data_path), title, "ogr")
 
         if layer is None or (hasattr(layer, "isValid") and not layer.isValid()):
-            return False
+            return {"status": "invalid", "layer": None}
 
-        # Tag layer so CoRE Stack Inspector, Temporal Controller & Analytics always identify it cleanly
+        # Tag layer so Deduplication, Inspector, Temporal Controller & Future-Layer Engine always know its full STAC schema
         if hasattr(layer, "setCustomProperty"):
             layer.setCustomProperty("corestack/layer_key", layer_key)
-            yr_tag = year or extract_year_from_layer_name(item.item_id) or ""
+            layer.setCustomProperty("corestack/item_url", item.item_url)
+            layer.setCustomProperty("corestack/item_id", item.item_id)
+            if scope_id:
+                layer.setCustomProperty("corestack/scope_id", scope_id)
             if yr_tag:
                 layer.setCustomProperty("corestack/year", yr_tag)
+            if item.description:
+                layer.setCustomProperty("corestack/description", item.description[:1000])
+            if item.classification_classes:
+                try:
+                    layer.setCustomProperty(
+                        "corestack/classification_json",
+                        json.dumps(item.classification_classes, ensure_ascii=False),
+                    )
+                except Exception:
+                    pass
+            if item.table_columns:
+                try:
+                    layer.setCustomProperty(
+                        "corestack/table_columns_json",
+                        json.dumps(item.table_columns[:120], ensure_ascii=False),
+                    )
+                except Exception:
+                    pass
 
         if not (prefer_wms and item.is_raster):
             apply_stac_styling_and_schema(
@@ -358,13 +498,14 @@ class CoreStackQgisPlugin:
                 metadata_registry=self.metadata_registry,
             )
 
-        project = QgsProject.instance()
         group = self._ensure_layer_group(group_label, theme or "General")
         if group is not None and hasattr(project, "addMapLayer"):
             project.addMapLayer(layer, False)
             group.insertLayer(0, layer)
         else:
             project.addMapLayer(layer)
-        if self.dock is not None and hasattr(self.dock, "refresh_aoi_layer_combo"):
+        if self.dock is not None and hasattr(self.dock, "refresh_layer_dependent_combos"):
+            self.dock.refresh_layer_dependent_combos()
+        elif self.dock is not None and hasattr(self.dock, "refresh_aoi_layer_combo"):
             self.dock.refresh_aoi_layer_combo()
-        return True
+        return {"status": "replaced" if existing is not None else "added", "layer": layer}

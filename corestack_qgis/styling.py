@@ -200,6 +200,35 @@ def apply_vector_fallback_style(
         return False
 
 
+def _verify_qml_vector_renderer_columns(layer: QgsVectorLayer) -> bool:
+    """Ensure a loaded .qml renderer references columns that actually exist on this vector layer."""
+    try:
+        rend = layer.renderer() if hasattr(layer, "renderer") else None
+        if rend is None or not hasattr(rend, "classAttribute"):
+            return True
+        attr = str(rend.classAttribute() or "").strip()
+        if not attr:
+            return True
+        field_names = {f.name() for f in layer.fields()}
+        if not field_names:
+            return True
+        # Simple column name reference
+        if attr in field_names:
+            return True
+        # Quoted QGIS expression column references like ("cropping_intensity_2017" + ...)
+        import re as _re
+
+        quoted_cols = _re.findall(r'"([^"]+)"', attr)
+        if quoted_cols:
+            return all(col in field_names for col in quoted_cols)
+        # Bare single-token attribute not present in layer fields -> invalid!
+        if _re.match(r"^[A-Za-z_][A-Za-z0-9_-]*$", attr):
+            return attr in field_names
+        return True
+    except Exception:
+        return True
+
+
 def apply_stac_styling_and_schema(
     layer,
     *,
@@ -214,8 +243,12 @@ def apply_stac_styling_and_schema(
         try:
             _, ok = layer.loadNamedStyle(str(qml_path))
             if ok:
-                layer.triggerRepaint()
-                style_applied = "stac_qml"
+                is_vec = isinstance(layer, QgsVectorLayer)
+                if is_vec and not _verify_qml_vector_renderer_columns(layer):
+                    style_applied = "default"
+                else:
+                    layer.triggerRepaint()
+                    style_applied = "stac_qml"
         except Exception:
             pass
 
@@ -287,11 +320,19 @@ class CategorizedLayerPostProcessor(QgsProcessingLayerPostProcessorInterface):
 
     def postProcessLayer(self, layer, context, feedback):
         try:
+            gtype = layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.PolygonGeometry
             categories = []
             for cat_val, hex_col in self._colors.items():
-                sym = QgsFillSymbol.createSimple(
-                    {"color": hex_col, "outline_color": "#1e293b", "outline_width": "0.35"}
-                )
+                if gtype == QgsWkbTypes.LineGeometry:
+                    sym = QgsLineSymbol.createSimple({"color": hex_col, "width": "1.1"})
+                elif gtype == QgsWkbTypes.PointGeometry:
+                    sym = QgsMarkerSymbol.createSimple(
+                        {"color": hex_col, "outline_color": "#ffffff", "size": "3.6"}
+                    )
+                else:
+                    sym = QgsFillSymbol.createSimple(
+                        {"color": hex_col, "outline_color": "#1e293b", "outline_width": "0.35"}
+                    )
                 sym.setOpacity(self._opacity)
                 categories.append(QgsRendererCategory(cat_val, sym, str(cat_val)))
             if categories:

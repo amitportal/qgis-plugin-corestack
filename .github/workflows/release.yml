@@ -1,0 +1,43 @@
+name: Test & Release CoRE Stack Explorer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run unit and mock-PyQGIS test suite
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Build QGIS plugin ZIP and SHA-256 checksum
+        run: |
+          python3 scripts/package_plugin.py
+          python3 scripts/build_qgis_repo_xml.py
+          ls -lh dist/
+
+      - name: Publish GitHub Release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/qgis-corestack-*.zip
+            dist/qgis-corestack-*.zip.sha256
+            assets/brand/corestack_logo.svg
+            assets/brand/corestack_logo_badge.svg
+            docs/tutorial/TUTORIAL.html

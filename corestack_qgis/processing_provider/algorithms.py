@@ -515,6 +515,7 @@ class TraceWatershedNetworkAlgorithm(QgsProcessingAlgorithm):
     """Trace upstream (ridge) and downstream (valley) MWS connectivity from seed UID(s)."""
 
     CONNECTIVITY_LAYER = "CONNECTIVITY_LAYER"
+    MWS_POLYGON_LAYER = "MWS_POLYGON_LAYER"
     BLOCK_QUERY = "BLOCK_QUERY"
     SEED_UIDS = "SEED_UIDS"
     MAX_HOPS = "MAX_HOPS"
@@ -552,7 +553,15 @@ class TraceWatershedNetworkAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(
             QgsProcessingParameterFeatureSource(
                 self.CONNECTIVITY_LAYER,
-                "Loaded MWS Connectivity Layer (optional; leave blank to fetch by Tehsil/Block)",
+                "Loaded MWS Connectivity Layer (Point or Polygon; optional — leave blank to fetch by Tehsil/Block)",
+                [QgsProcessing.TypeVectorAnyGeometry],
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterFeatureSource(
+                self.MWS_POLYGON_LAYER,
+                "MWS Polygon Layer for Boundary Join (optional; e.g. Well Depth or Cropping Intensity)",
                 [QgsProcessing.TypeVectorPolygon],
                 optional=True,
             )
@@ -597,33 +606,40 @@ class TraceWatershedNetworkAlgorithm(QgsProcessingAlgorithm):
 
     def processAlgorithm(self, parameters, context, feedback):
         conn_source = self.parameterAsSource(parameters, self.CONNECTIVITY_LAYER, context)
+        poly_source = self.parameterAsSource(parameters, self.MWS_POLYGON_LAYER, context)
         block_q = (self.parameterAsString(parameters, self.BLOCK_QUERY, context) or "").strip()
         seed_raw = (self.parameterAsString(parameters, self.SEED_UIDS, context) or "").strip()
         max_hops = int(self.parameterAsInt(parameters, self.MAX_HOPS, context))
         stac_root = (self.parameterAsString(parameters, self.STAC_ROOT_URL, context) or DEFAULT_STAC_ROOT_URL).strip()
 
-        conn_features: List[Dict[str, Any]] = []
-        if conn_source is not None:
-            field_names = [f.name() for f in conn_source.fields()]
+        def _source_to_fc_features(src) -> List[Dict[str, Any]]:
+            out_f: List[Dict[str, Any]] = []
+            field_names = [f.name() for f in src.fields()]
             wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
             xform = (
-                QgsCoordinateTransform(conn_source.sourceCrs(), wgs84, context.transformContext())
-                if conn_source.sourceCrs().isValid() and conn_source.sourceCrs().authid() != "EPSG:4326"
+                QgsCoordinateTransform(src.sourceCrs(), wgs84, context.transformContext())
+                if src.sourceCrs().isValid() and src.sourceCrs().authid() != "EPSG:4326"
                 else None
             )
-            for feat in conn_source.getFeatures():
+            for feat in src.getFeatures():
                 attrs = list(feat.attributes())
                 props = {field_names[i]: attrs[i] for i in range(min(len(field_names), len(attrs)))}
                 geom = QgsGeometry(feat.geometry())
                 if xform is not None and not geom.isEmpty() and hasattr(geom, "transform"):
                     geom.transform(xform)
-                conn_features.append(
+                out_f.append(
                     {
                         "type": "Feature",
                         "properties": props,
                         "geometry": _qgs_geometry_to_geojson(geom),
                     }
                 )
+            return out_f
+
+        conn_features: List[Dict[str, Any]] = []
+        poly_features: List[Dict[str, Any]] = _source_to_fc_features(poly_source) if poly_source is not None else []
+        if conn_source is not None:
+            conn_features = _source_to_fc_features(conn_source)
         else:
             stac_index = load_stac_catalog_index()
             registry = load_stac_metadata_registry()
@@ -636,7 +652,8 @@ class TraceWatershedNetworkAlgorithm(QgsProcessingAlgorithm):
                 block=block["block"],
                 metadata_registry=registry,
             )
-            ser = next((s for s in series_list if s.layer_key == "mws_connectivity_vector"), None)
+            by_key = {s.layer_key: s for s in series_list}
+            ser = by_key.get("mws_connectivity_vector")
             if ser is None:
                 raise QgsProcessingException(
                     f"Micro-watershed connectivity layer is not published for '{block['block']}'."
@@ -645,6 +662,15 @@ class TraceWatershedNetworkAlgorithm(QgsProcessingAlgorithm):
             path = client.download_item_data(item)
             fc = json.loads(path.read_text(encoding="utf-8", errors="replace"))
             conn_features = fc.get("features") or []
+            if not poly_features:
+                for pkey in ("change_in_well_depth_vector", "cropping_intensity_vector", "drought_frequency_vector"):
+                    if pkey in by_key:
+                        pitem = client.fetch_item(by_key[pkey].latest_item().href)
+                        if pitem.is_direct_loadable and not pitem.is_raster:
+                            ppath = client.download_item_data(pitem)
+                            pfc = json.loads(ppath.read_text(encoding="utf-8", errors="replace"))
+                            poly_features = pfc.get("features") or []
+                            break
 
         if not conn_features:
             raise QgsProcessingException("No MWS connectivity features available to trace.")
@@ -658,14 +684,20 @@ class TraceWatershedNetworkAlgorithm(QgsProcessingAlgorithm):
             else:
                 raise QgsProcessingException("Specify at least one valid seed MWS UID.")
 
-        result = trace_mws_hydrological_network(conn_features, seed_uids, max_hops=max_hops)
+        result = trace_mws_hydrological_network(
+            conn_features,
+            seed_uids,
+            max_hops=max_hops,
+            mws_polygon_features=poly_features or None,
+        )
         feedback.pushInfo(
             f"Traced Ridge-to-Valley network from {seed_uids}: "
             f"{len(result['upstream_uids'])} upstream (ridge) and {len(result['downstream_uids'])} downstream (valley) MWS."
         )
 
+        out_wkb = QgsWkbTypes.Polygon if result.get("has_polygon_geometries") else QgsWkbTypes.Point
         dest_id, _ = _write_geojson_fc_to_sink(
-            self, parameters, self.OUTPUT, context, result["feature_collection"]
+            self, parameters, self.OUTPUT, context, result["feature_collection"], wkb_type=out_wkb
         )
         if hasattr(context, "willLoadLayerOnCompletion") and context.willLoadLayerOnCompletion(dest_id):
             self._post_processor = CategorizedLayerPostProcessor(

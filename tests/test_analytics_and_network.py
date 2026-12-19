@@ -12,7 +12,9 @@ if str(ROOT) not in sys.path:
 
 from corestack_qgis.core import (
     NRM_SUITABILITY_PRESETS,
+    compute_custom_raster_rule_grid,
     compute_nrm_suitability_grid,
+    compute_numeric_distribution,
     evaluate_mws_stress_and_opportunities,
     trace_mws_hydrological_network,
 )
@@ -184,6 +186,37 @@ class TestWatershedAnalyticsAndNetwork(unittest.TestCase):
         ct_grid, _ = compute_nrm_suitability_grid("contour_trench_plantation", grids)
         self.assertEqual(ct_grid[0][0], 0)
         self.assertEqual(ct_grid[1][1], 2)
+
+    def test_point_connectivity_polygon_join_custom_rules_and_distribution(self):
+        # Real mws_connectivity_vector has Point centroids -> join with MWS Polygons + generate flow LineStrings!
+        conn_pts = [
+            {"properties": {"uid": "UP", "upstream": "", "downstream": "MID"}, "geometry": {"type": "Point", "coordinates": [87.02, 24.12]}},
+            {"properties": {"uid": "MID", "upstream": "UP", "downstream": "DN"}, "geometry": {"type": "Point", "coordinates": [87.07, 24.07]}},
+            {"properties": {"uid": "DN", "upstream": "MID", "downstream": ""}, "geometry": {"type": "Point", "coordinates": [87.12, 24.02]}},
+        ]
+        mws_polys = [
+            {"properties": {"uid": "UP"}, "geometry": _square_poly(87.0, 24.1)},
+            {"properties": {"uid": "MID"}, "geometry": _square_poly(87.05, 24.05)},
+            {"properties": {"uid": "DN"}, "geometry": _square_poly(87.1, 24.0)},
+        ]
+        traced = trace_mws_hydrological_network(conn_pts, ["MID"], mws_polygon_features=mws_polys)
+        self.assertTrue(traced["has_polygon_geometries"])
+        self.assertEqual(len(traced["flow_lines_collection"]["features"]), 2)
+        self.assertEqual(traced["flow_lines_collection"]["features"][0]["geometry"]["type"], "LineString")
+
+        # Custom multi-layer suitability rule (e.g. brand-new raster class set + continuous slope range)
+        c_grid, c_counts = compute_custom_raster_rule_grid(
+            [("a", "1,2"), ("b", "0..5")],
+            {"a": [[1, 3], [2, 1]], "b": [[2.5, 2.0], [9.0, 4.0]]},
+        )
+        self.assertEqual(c_grid, [[2, 1], [1, 2]])
+        self.assertEqual(c_counts["high"], 2)
+
+        dist = compute_numeric_distribution([("A", 10.0, 1), ("B", 20.0, 2), ("C", 30.0, 3), ("D", 40.0, 4)])
+        self.assertEqual(dist["count"], 4)
+        self.assertEqual(dist["mean"], 25.0)
+        self.assertEqual(dist["top5"][0][0], "D")
+        self.assertEqual(dist["bottom5"][0][0], "A")
 
 
 if __name__ == "__main__":

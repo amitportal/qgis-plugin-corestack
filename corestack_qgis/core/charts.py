@@ -199,6 +199,41 @@ def render_sparkline_png_base64(
     return base64.b64encode(png_bytes).decode("ascii")
 
 
+def render_histogram_png_base64(
+    values: Sequence[float],
+    *,
+    bins: int = 12,
+    width: int = 300,
+    height: int = 76,
+    bar_color: str = "#0f766e",
+    bg_color: str = "#f8fafc",
+) -> str:
+    """Render a clean distribution histogram for numeric vector indicators as Base64 PNG."""
+    vals = [float(v) for v in values if isinstance(v, (int, float)) and math.isfinite(v)]
+    if not vals:
+        return ""
+    lo, hi = min(vals), max(vals)
+    nbins = max(4, min(24, int(bins)))
+    counts = [0] * nbins
+    if hi == lo:
+        counts[nbins // 2] = len(vals)
+    else:
+        span = hi - lo
+        for v in vals:
+            idx = int((v - lo) / span * nbins)
+            if idx >= nbins:
+                idx = nbins - 1
+            counts[idx] += 1
+    return render_bar_trend_png_base64(
+        [float(c) for c in counts],
+        width=width,
+        height=height,
+        pos_color=bar_color,
+        neg_color=bar_color,
+        bg_color=bg_color,
+    )
+
+
 def html_chart_img(b64_png: str, caption: str = "", alt: str = "Trend chart") -> str:
     if not b64_png:
         return ""

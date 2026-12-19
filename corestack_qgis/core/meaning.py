@@ -1,12 +1,14 @@
-"""CoRE Stack Socio-Ecological Domain Meaning & Layer Interpretation Engine (pure stdlib).
+"""CoRE Stack Socio-Ecological Domain Meaning & Universal Future-Layer Interpretation Engine (pure stdlib).
 
-Decodes raw CoRE Stack raster pixel values and wide multi-year vector polygon attributes
-into human-readable ecological meanings, NRM intervention guidance, visual trend series,
-and cross-layer site syntheses.
+Decodes raw CoRE Stack raster pixel values (known & brand-new STAC classification layers)
+and wide multi-year vector polygon/line/point attributes — including serialized JSON
+water-balance columns, Mission Antyodaya scorecards, Census/ADI trajectories, Drainage lines,
+and automatic time-series detection on any brand-new future STAC vector layer.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -149,6 +151,7 @@ RESTORATION_CLASSES: Dict[int, Dict[str, str]] = {
 
 _YEAR_4_RE = re.compile(r"(20\d{2})")
 _FORTNIGHT_DATE_RE = re.compile(r"^(20\d{2})-(\d{2})-(\d{2})$")
+_ANNUAL_PAIR_RE = re.compile(r"^(20\d{2})_(20\d{2})$")
 
 
 def infer_corestack_layer_key(
@@ -156,7 +159,7 @@ def infer_corestack_layer_key(
     field_names: Optional[Sequence[str]] = None,
     custom_key: str = "",
 ) -> str:
-    """Identify the canonical CoRE Stack layer key from custom property, layer title, or schema fields."""
+    """Identify the canonical CoRE Stack layer key from custom property, schema fields, or layer title."""
     if custom_key:
         return custom_key.strip()
     ln = (layer_name or "").lower().replace("-", "_").replace(" ", "_")
@@ -166,7 +169,7 @@ def infer_corestack_layer_key(
     if fields:
         if "upstream" in fields and "downstream" in fields and "uid" in fields:
             return "mws_connectivity_vector"
-        if any(f.startswith("2017-07-") or f.startswith("2018-07-") for f in fields) and "uid" in fields:
+        if any(_FORTNIGHT_DATE_RE.match(f) for f in fields) and "uid" in fields:
             return "water_balance_fortnightly_vector"
         if ("net2017_22" in fields or "net2020_25" in fields or "weighted_avg_yeild" in fields) and "uid" in fields:
             return "change_in_well_depth_vector"
@@ -174,11 +177,11 @@ def infer_corestack_layer_key(
             return "drought_frequency_vector"
         if any(f.startswith("se_mo_") for f in fields) and any(f.startswith("mild_") for f in fields):
             return "drought_causality_vector"
-        if "ba_id" in fields or any(f.startswith("krz_17") or f.startswith("kr_20") for f in fields):
+        if "ba_id" in fields or any(f.startswith("krz_17") or f.startswith("kr_20") or f.startswith("k_21-") for f in fields):
             return "surface_water_bodies_vector"
         if "built-up_area_2017" in fields or "tree_forest_area_2017" in fields:
             return "land_use_land_cover_vector"
-        if any(f.startswith("single_kharif_cropped_area_") for f in fields):
+        if any(f.startswith("single_kharif_cropped_area_") or f.startswith("cropping_intensity_") for f in fields):
             return "cropping_intensity_vector"
         if "terrainclusters" in fields or ("plain_area" in fields and "ridge_area" in fields):
             return "terrain_vector"
@@ -188,7 +191,17 @@ def infer_corestack_layer_key(
             return "stage_of_groundwater_extraction_vector"
         if "work_code" in fields or "workcategory" in fields or "total_persondays" in fields:
             return "nrega_vector"
-        if "vill_name" in fields or "adi_2019" in fields or "tot_p" in fields:
+        if "order" in fields and ("stream_typ" in fields or "start_node" in fields or "end_node" in fields):
+            return "drainage_lines_vector"
+        if (
+            "antyodaya_status" in fields
+            or "institutionalization_cat_cluster" in fields
+            or "institutionalization_cat_value" in fields
+            or "shg_pen_feat_value" in fields
+            or any(f.endswith("_cat_cluster") for f in fields)
+        ):
+            return "antyodaya_2020_vector"
+        if "vill_name" in fields or "village_name" in fields or "adi_2019" in fields or "tot_p" in fields or "f_lit" in fields:
             return "admin_boundaries_vector"
 
     # Name-based detection (especially for rasters)
@@ -222,6 +235,7 @@ def infer_corestack_layer_key(
         ("soil_health_raster_k", "soil_health_raster_K"),
         ("dem", "dem_raster"),
         ("drainage", "drainage_lines_vector"),
+        ("antyodaya", "antyodaya_2020_vector"),
     )
     for token, key in patterns:
         if token in ln:
@@ -242,8 +256,14 @@ def interpret_raster_value(
     *,
     renderer_label: str = "",
     renderer_color: str = "",
+    stac_classes: Optional[Sequence[Dict[str, Any]]] = None,
+    stac_description: str = "",
 ) -> Dict[str, Any]:
-    """Decode a raster pixel value into class name, swatch hex color, physical unit, and NRM meaning."""
+    """Decode a raster pixel value into class name, swatch hex color, physical unit, and NRM meaning.
+
+    Works seamlessly for both canonical CoRE Stack layers AND brand-new future STAC rasters
+    by reading live `stac_classes` (`classification:classes`) and `renderer_label`/`stac_description`.
+    """
     val = float(raw_value)
     ival = int(round(val))
     lk = (layer_key or "").lower()
@@ -438,8 +458,31 @@ def interpret_raster_value(
             "categorical": False,
         }
 
-    # Generic fallback using live QGIS renderer label/color if present
+    # Universal future STAC raster support: decode directly from STAC classification:classes!
+    if stac_classes:
+        for entry in stac_classes:
+            try:
+                if int(round(float(entry.get("value")))) == ival:
+                    cname = str(entry.get("description") or entry.get("name") or f"Class {ival}").replace("_", " ").strip()
+                    col_raw = str(entry.get("color_hint") or "").lstrip("#")
+                    col_hex = f"#{col_raw}" if len(col_raw) in (3, 6) else (renderer_color or "#475569")
+                    short_desc = (stac_description or "").strip().split("\n")[0][:180]
+                    return {
+                        "layer_key": layer_key,
+                        "raw_value": ival,
+                        "display_value": f"Class {ival}: {renderer_label or cname}",
+                        "class_name": renderer_label or cname,
+                        "color": renderer_color or col_hex,
+                        "unit": "",
+                        "meaning": short_desc,
+                        "categorical": True,
+                    }
+            except (TypeError, ValueError):
+                continue
+
+    # Generic fallback using live QGIS renderer label/color + STAC description
     disp = f"{renderer_label} ({val:g})" if renderer_label else f"{val:g}"
+    short_desc = (stac_description or "").strip().split("\n")[0][:180]
     return {
         "layer_key": layer_key,
         "raw_value": round(val, 4),
@@ -447,7 +490,7 @@ def interpret_raster_value(
         "class_name": renderer_label or f"{val:g}",
         "color": renderer_color or "#475569",
         "unit": "",
-        "meaning": "",
+        "meaning": short_desc,
         "categorical": bool(renderer_label),
     }
 
@@ -485,7 +528,7 @@ def build_pixel_trajectory(samples_by_year: Dict[str, Dict[str, Any]]) -> Dict[s
 
 
 # ---------------------------------------------------------------------------
-# 2. Vector Feature Domain Decoders (Turning Wide Tables into Meaning)
+# 2. Vector Feature Domain Decoders (Turning Wide & JSON Tables into Meaning)
 # ---------------------------------------------------------------------------
 
 def _to_float(val: Any) -> Optional[float]:
@@ -498,67 +541,146 @@ def _to_float(val: Any) -> Optional[float]:
         return None
 
 
+def _parse_wb_period_cell(val: Any) -> Optional[Dict[str, Optional[float]]]:
+    """Parse either a numeric scalar OR a CoRE Stack serialized JSON water-balance cell."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        f = float(val)
+        return {"WellDepth": f, "DeltaG": f, "G": None, "Precipitation": None, "RunOff": None, "ET": None} if math.isfinite(f) else None
+    if isinstance(val, dict):
+        obj = val
+    elif isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return None
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                obj = json.loads(s)
+            except Exception:
+                return None
+        else:
+            fv = _to_float(s)
+            return {"WellDepth": fv, "DeltaG": fv, "G": None, "Precipitation": None, "RunOff": None, "ET": None} if fv is not None else None
+    else:
+        return None
+
+    if not isinstance(obj, dict):
+        return None
+    out = {
+        "Precipitation": _to_float(obj.get("Precipitation") or obj.get("precipitation")),
+        "RunOff": _to_float(obj.get("RunOff") or obj.get("runoff") or obj.get("Runoff")),
+        "ET": _to_float(obj.get("ET") or obj.get("et")),
+        "DeltaG": _to_float(obj.get("DeltaG") or obj.get("delta_g")),
+        "G": _to_float(obj.get("G") or obj.get("g")),
+        "WellDepth": _to_float(obj.get("WellDepth") or obj.get("well_depth")),
+    }
+    if all(v is None for v in out.values()):
+        return None
+    return out
+
+
 def decode_water_balance_feature(props: Dict[str, Any]) -> Dict[str, Any]:
-    """Decode annual well-depth change OR 208-col fortnightly delta-G water balance."""
+    """Decode annual well-depth change OR 200+ col fortnightly JSON water-balance vectors."""
     uid = str(props.get("uid") or props.get("UID") or props.get("mws_id") or "")
     area_ha = _to_float(props.get("area_in_ha"))
     specific_yield = _to_float(props.get("weighted_avg_yeild"))
 
-    # Annual well-depth columns: 2017_2018 .. 2024_2025
+    # 1. Annual water-balance columns: 2017_2018 .. 2029_2030 (scalar OR JSON budget dicts)
     annual_series: List[Tuple[str, float]] = []
+    annual_budget_rows: List[Dict[str, Any]] = []
+    annual_metric_unit = "m"
     for k, v in props.items():
-        if re.match(r"^20\d{2}_20\d{2}$", str(k)):
-            fv = _to_float(v)
-            if fv is not None:
-                annual_series.append((str(k), fv))
+        if _ANNUAL_PAIR_RE.match(str(k)):
+            parsed = _parse_wb_period_cell(v)
+            if parsed is None:
+                continue
+            metric_val = parsed["WellDepth"] if parsed["WellDepth"] is not None else parsed["DeltaG"]
+            if parsed["WellDepth"] is None and parsed["DeltaG"] is not None:
+                annual_metric_unit = "mm"
+            if metric_val is not None:
+                annual_series.append((str(k), round(metric_val, 3)))
+            if any(parsed[f] is not None for f in ("Precipitation", "RunOff", "ET")):
+                annual_budget_rows.append(
+                    {
+                        "year": str(k).replace("_", "-"),
+                        "precip_mm": parsed["Precipitation"],
+                        "runoff_mm": parsed["RunOff"],
+                        "et_mm": parsed["ET"],
+                        "delta_g_mm": parsed["DeltaG"],
+                        "well_depth_m": parsed["WellDepth"],
+                    }
+                )
     annual_series.sort(key=lambda pair: pair[0])
+    annual_budget_rows.sort(key=lambda r: r["year"])
 
-    # Latest 5-year net well-depth column (Net2020_25, Net2019_24, Net2018_23, Net2017_22)
+    # Latest 5-year net well-depth column (Net2021_26 .. Net2017_22)
     net_label = ""
     net_val: Optional[float] = None
-    for nk in ("Net2020_25", "Net2019_24", "Net2018_23", "Net2017_22"):
+    net_candidates = sorted(
+        [str(k) for k in props.keys() if re.match(r"^Net20\d{2}_\d{2}$", str(k))],
+        reverse=True,
+    )
+    for nk in net_candidates or ("Net2020_25", "Net2019_24", "Net2018_23", "Net2017_22"):
         fv = _to_float(props.get(nk))
         if fv is not None:
             net_label, net_val = nk, fv
             break
 
-    # Fortnightly delta-G columns (YYYY-MM-DD): aggregate by hydro-year & monsoon vs post-monsoon
+    # 2. Fortnightly columns (YYYY-MM-DD): parse both JSON dicts and numeric scalars
     fortnightly: List[Tuple[str, float]] = []
+    cumulative_g_series: List[Tuple[str, float]] = []
     monsoon_vals: List[float] = []
     dry_vals: List[float] = []
     for k, v in props.items():
         m = _FORTNIGHT_DATE_RE.match(str(k))
         if m:
-            fv = _to_float(v)
-            if fv is not None:
-                fortnightly.append((str(k), fv))
+            parsed = _parse_wb_period_cell(v)
+            if parsed is None:
+                continue
+            dg = parsed["DeltaG"]
+            cg = parsed["G"]
+            if dg is not None:
+                fortnightly.append((str(k), round(dg, 2)))
                 month = int(m.group(2))
                 if 6 <= month <= 10:
-                    monsoon_vals.append(fv)
+                    monsoon_vals.append(dg)
                 else:
-                    dry_vals.append(fv)
+                    dry_vals.append(dg)
+            if cg is not None:
+                cumulative_g_series.append((str(k), round(cg, 2)))
     fortnightly.sort(key=lambda pair: pair[0])
+    cumulative_g_series.sort(key=lambda pair: pair[0])
 
     verdict = "Balanced groundwater storage."
     stress_flag = False
     if net_val is not None:
-        if net_val < -0.5:
-            verdict = f"Declining groundwater trend ({net_label}: {net_val:+.2f} m) — extraction exceeds monsoon recharge; prioritize recharge structures & demand management."
+        if net_val < -5.0:
+            verdict = (
+                f"Severe groundwater decline ({net_label}: {net_val:+.2f} m) — extraction far exceeds "
+                "monsoon recharge; prioritize percolation tanks, recharge shafts & groundwater demand governance."
+            )
             stress_flag = True
-        elif net_val > 0.5:
+        elif net_val < -1.0:
+            verdict = (
+                f"Moderate groundwater decline ({net_label}: {net_val:+.2f} m) — declining net well depth; "
+                "prioritize recharge structures & water-efficient cropping."
+            )
+            stress_flag = True
+        elif net_val > 1.0:
             verdict = f"Positive net storage trend ({net_label}: {net_val:+.2f} m) — stable/recovering aquifer balance."
         else:
-            verdict = f"Near-neutral storage ({net_label}: {net_val:+.2f} m) — sensitive to dry years."
+            verdict = f"Near-neutral storage ({net_label}: {net_val:+.2f} m) — sensitive to dry monsoon years."
     elif fortnightly:
         mean_monsoon = sum(monsoon_vals) / len(monsoon_vals) if monsoon_vals else 0.0
         mean_dry = sum(dry_vals) / len(dry_vals) if dry_vals else 0.0
-        cum_sum = sum(v for _, v in fortnightly)
+        latest_cum_g = cumulative_g_series[-1][1] if cumulative_g_series else sum(v for _, v in fortnightly)
         verdict = (
-            f"Fortnightly water balance ({fortnightly[0][0][:4]}–{fortnightly[-1][0][:4]}): "
+            f"Fortnightly water balance ({fortnightly[0][0][:4]}–{fortnightly[-1][0][:4]}, {len(fortnightly)} fortnights): "
             f"avg monsoon ΔG = {mean_monsoon:+.1f} mm, avg dry-season ΔG = {mean_dry:+.1f} mm, "
-            f"cumulative = {cum_sum:+.1f} mm."
+            f"latest cumulative storage G = {latest_cum_g:+.1f} mm."
         )
-        stress_flag = cum_sum < -50.0
+        stress_flag = latest_cum_g < -50.0
 
     return {
         "kind": "water_balance",
@@ -566,16 +688,19 @@ def decode_water_balance_feature(props: Dict[str, Any]) -> Dict[str, Any]:
         "area_ha": area_ha,
         "specific_yield": specific_yield,
         "annual_series": annual_series,
+        "annual_metric_unit": annual_metric_unit,
+        "annual_budget_rows": annual_budget_rows,
         "net_label": net_label,
         "net_value": net_val,
         "fortnightly_series": fortnightly,
+        "cumulative_g_series": cumulative_g_series,
         "stress_flag": stress_flag,
         "verdict": verdict,
     }
 
 
 def decode_lulc_and_cropping_feature(props: Dict[str, Any]) -> Dict[str, Any]:
-    """Decode multi-year 103-col LULC vector or 56-col Cropping Intensity vector."""
+    """Decode multi-year 103-col LULC vector or 61-col Cropping Intensity vector."""
     years = sorted(
         {
             m.group(1)
@@ -596,11 +721,17 @@ def decode_lulc_and_cropping_feature(props: Dict[str, Any]) -> Dict[str, Any]:
         dbl = _to_float(props.get(f"doubly_cropped_area_{yr}")) or 0.0
         trp = _to_float(props.get(f"triply_cropped_area_{yr}")) or 0.0
         total_crop = sk + snk + dbl + trp
-        if total_crop > 0:
+
+        # Prefer CoRE Stack's precomputed cropping_intensity_YYYY when present (captures <1.0 fallow drops!)
+        precomputed_ci = _to_float(props.get(f"cropping_intensity_{yr}"))
+        if precomputed_ci is not None and precomputed_ci >= 0:
+            ci_series.append((yr, round(precomputed_ci, 2)))
+        elif total_crop > 0:
             ci = (sk + snk + 2.0 * dbl + 3.0 * trp) / total_crop
             ci_series.append((yr, round(ci, 2)))
-            if yr == latest_yr:
-                single_kharif_share_pct = round(100.0 * sk / total_crop, 1)
+
+        if yr == latest_yr and total_crop > 0:
+            single_kharif_share_pct = round(100.0 * sk / total_crop, 1)
 
     if latest_yr:
         cat_specs = (
@@ -699,10 +830,12 @@ def decode_drought_feature(props: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def decode_waterbody_feature(props: Dict[str, Any]) -> Dict[str, Any]:
-    """Decode surface_water_bodies_vector 8-year seasonal persistence (K / KR / KRZ)."""
+    """Decode surface_water_bodies_vector seasonal persistence (K / KR / KRZ) & Census metadata."""
     wb_id = str(props.get("ba_id") or props.get("id") or "")
-    max_area_sqm = _to_float(props.get("category_sq_m"))
-    seasons: List[Tuple[str, float, float, float]] = []  # (yr_tag, k, kr, krz)
+    raw_cat = props.get("category_sq_m")
+    max_area_sqm = _to_float(raw_cat)
+    area_category = str(raw_cat).strip() if raw_cat not in (None, "", "NA") else ""
+    seasons: List[Tuple[str, float, float, float]] = []
 
     yr_tags = sorted(
         {
@@ -719,26 +852,41 @@ def decode_waterbody_feature(props: Dict[str, Any]) -> Dict[str, Any]:
         seasons.append((f"20{tag}", k_v, kr_v, krz_v))
 
     rejuv_priority = False
-    verdict = "Surface waterbody mapped."
+    bits: List[str] = []
+    if area_category:
+        bits.append(f"Size class: {area_category} m²")
+    nature = str(props.get("water_body_nature_name") or "").strip()
+    owner = str(props.get("water_body_ownership_name") or "").strip()
+    if nature and nature.upper() != "NA":
+        bits.append(f"Type: {nature}")
+    if owner and owner.upper() != "NA":
+        bits.append(f"Ownership: {owner}")
+
+    status_note = "Surface waterbody mapped."
     if seasons:
         avg_k = sum(s[1] for s in seasons) / len(seasons)
         avg_kr = sum(s[2] for s in seasons) / len(seasons)
         avg_krz = sum(s[3] for s in seasons) / len(seasons)
-        if avg_krz > 0.2 * max(avg_k, 0.01):
-            verdict = f"Perennial / near-perennial waterbody across {len(seasons)} years — strong fishery & year-round community water asset."
+        if avg_k == 0 and avg_kr == 0 and avg_krz == 0:
+            rejuv_priority = True
+            status_note = "Dry/silted waterbody across recent monitoring years — verify encroachment/siltation for restoration."
+        elif avg_krz > 0.2 * max(avg_k, 0.01):
+            status_note = f"Perennial / near-perennial waterbody across {len(seasons)} years — strong fishery & year-round community water asset."
         elif avg_k > 0 and avg_kr < 0.35 * avg_k:
             rejuv_priority = True
-            verdict = "Seasonal monsoon pond that dries quickly after Kharif (<35% Rabi persistence) — high-priority candidate for desiltation, feeder-channel clearance & bund strengthening."
+            status_note = "Seasonal monsoon pond that dries quickly after Kharif (<35% Rabi persistence) — high-priority candidate for desiltation, feeder-channel clearance & bund strengthening."
         else:
-            verdict = "Two-season waterbody (holds water through Kharif & Rabi) — valuable for protective Rabi irrigation."
+            status_note = "Two-season waterbody (holds water through Kharif & Rabi) — valuable for protective Rabi irrigation."
 
+    bits.append(status_note)
     return {
         "kind": "waterbody",
         "wb_id": wb_id,
         "max_area_sqm": max_area_sqm,
+        "area_category": area_category,
         "seasons": seasons,
         "rejuvenation_priority": rejuv_priority,
-        "verdict": verdict,
+        "verdict": " · ".join(bits),
     }
 
 
@@ -804,15 +952,85 @@ def decode_terrain_feature(props: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def decode_antyodaya_feature(props: Dict[str, Any]) -> Dict[str, Any]:
+    """Decode Mission Antyodaya 2020 225-287 col village development scorecard & SHG mobilization."""
+    vname = str(props.get("village_name") or props.get("vill_name") or props.get("gp_name") or "").strip()
+    tehsil = str(props.get("tehsil_name") or props.get("TEHSIL") or "").strip()
+    status = str(props.get("antyodaya_status") or "").strip()
+
+    cluster_colors = {"high": "#16a34a", "medium": "#f59e0b", "low": "#dc2626"}
+    bars: List[Tuple[str, float, float, str]] = []
+    low_dims: List[str] = []
+
+    for k, v in props.items():
+        kl = str(k).lower()
+        if kl.endswith("_cat_value"):
+            fv = _to_float(v)
+            if fv is None:
+                continue
+            prefix = kl[: -len("_cat_value")]
+            cluster_lbl = str(props.get(f"{prefix}_cat_cluster") or "").strip()
+            pct = fv * 100.0 if 0.0 <= fv <= 1.0 else max(0.0, min(100.0, fv))
+            col = cluster_colors.get(cluster_lbl.lower(), "#0f766e")
+            nice = prefix.replace("_", " ").title()
+            if cluster_lbl:
+                nice = f"{nice} ({cluster_lbl})"
+                if cluster_lbl.lower() == "low":
+                    low_dims.append(prefix.replace("_", " ").title())
+            bars.append((nice, round(pct, 1), round(pct, 1), col))
+
+    bars.sort(key=lambda r: r[2])  # lowest-scoring needs first!
+
+    hhd = _to_float(props.get("total_hhd"))
+    shg_hhd = _to_float(props.get("total_hhd_mobilized_into_shg"))
+    total_shg = _to_float(props.get("total_shg"))
+
+    bits: List[str] = []
+    if vname:
+        bits.append(f"Village: {vname}" + (f" ({tehsil})" if tehsil else ""))
+    if status and "no village" in status.lower() and not bars:
+        bits.append(f"Mission Antyodaya status: {status}")
+    if hhd is not None:
+        shg_note = f" ({int(shg_hhd):,} in SHGs, {100.0 * shg_hhd / hhd:.0f}%)" if (shg_hhd is not None and hhd > 0) else ""
+        bits.append(f"Households: {int(hhd):,}{shg_note}")
+    if total_shg is not None:
+        bits.append(f"SHGs: {int(total_shg):,}")
+    if low_dims:
+        bits.append(f"Priority welfare gaps (Low): {', '.join(low_dims[:4])}")
+
+    return {
+        "kind": "antyodaya",
+        "village_name": vname,
+        "bars": bars[:10],
+        "low_dimensions": low_dims,
+        "verdict": " · ".join(bits) if bits else "Mission Antyodaya 2020 village record.",
+    }
+
+
 def decode_village_antyodaya_feature(props: Dict[str, Any]) -> Dict[str, Any]:
+    """Decode Admin/Village boundaries with Census 2011 demographics & 2001->2011->2019 ADI trend."""
     vname = str(props.get("vill_name") or props.get("village_name") or props.get("gp_name") or "").strip()
     pop = _to_float(props.get("TOT_P") or props.get("tot_p"))
     hh = _to_float(props.get("No_HH") or props.get("no_hh"))
     sc = _to_float(props.get("P_SC") or props.get("p_sc"))
     st = _to_float(props.get("P_ST") or props.get("p_st"))
     lit = _to_float(props.get("P_LIT") or props.get("p_lit"))
-    adi_19 = _to_float(props.get("ADI_2019") or props.get("adi_2019"))
-    adi_11 = _to_float(props.get("ADI_2011") or props.get("adi_2011"))
+    if lit is None:
+        fl = _to_float(props.get("F_LIT") or props.get("f_lit"))
+        ml = _to_float(props.get("M_LIT") or props.get("m_lit"))
+        if fl is not None and ml is not None:
+            lit = fl + ml
+    if pop is None and lit is not None:
+        fi = _to_float(props.get("F_ILL") or props.get("f_ill")) or 0.0
+        mi = _to_float(props.get("M_ILL") or props.get("m_ill")) or 0.0
+        if fi + mi > 0:
+            pop = lit + fi + mi
+
+    adi_series: List[Tuple[str, float]] = []
+    for yr in ("2001", "2011", "2019"):
+        av = _to_float(props.get(f"ADI_{yr}") or props.get(f"adi_{yr}"))
+        if av is not None:
+            adi_series.append((yr, av))
 
     bits = []
     if vname:
@@ -828,15 +1046,42 @@ def decode_village_antyodaya_feature(props: Dict[str, Any]) -> Dict[str, Any]:
             bits.append(f"ST: {100.0 * st / pop:.1f}%")
         if lit is not None:
             bits.append(f"Literacy: {100.0 * lit / pop:.1f}%")
-    if adi_19 is not None:
-        trend = f" (from {adi_11:.2f} in 2011)" if adi_11 is not None else ""
-        bits.append(f"Development Index (ADI 2019): {adi_19:.2f}{trend}")
+    if adi_series:
+        trend = " → ".join(f"{yr}: {val:g}" for yr, val in adi_series)
+        bits.append(f"Asset Development Index (ADI): {trend}")
     return {
         "kind": "village",
         "village_name": vname,
         "population": pop,
         "households": hh,
+        "adi_series": adi_series,
         "verdict": " · ".join(bits) if bits else "Administrative / community boundary matched.",
+    }
+
+
+def decode_drainage_line_feature(props: Dict[str, Any]) -> Dict[str, Any]:
+    """Decode CoRE Stack drainage_lines_vector (Strahler ORDER, stream_typ, network)."""
+    order_v = _to_float(props.get("ORDER") or props.get("order"))
+    stype = str(props.get("stream_typ") or "").strip()
+    network = props.get("network")
+    bits: List[str] = []
+    if order_v is not None:
+        oi = int(round(order_v))
+        bits.append(f"Strahler Stream Order {oi}")
+        if oi <= 2:
+            bits.append("Headwater channel — suited for loose boulder checks (LBCs) & gully plugs")
+        elif oi <= 4:
+            bits.append("Mid-order nala — candidate for earthen check dams / stop-dams (verify CLART & slope)")
+        else:
+            bits.append("Major stream channel — requires engineered hydraulic design")
+    if stype:
+        bits.append(f"Stream type: {stype}")
+    if network not in (None, ""):
+        bits.append(f"Network ID: {network}")
+    return {
+        "kind": "drainage",
+        "stream_order": int(round(order_v)) if order_v is not None else None,
+        "verdict": " · ".join(bits) if bits else "Drainage line segment matched.",
     }
 
 
@@ -867,8 +1112,59 @@ def decode_nrega_feature(props: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def decode_vector_feature(layer_key: str, props: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Dispatch a vector polygon/line/point feature to its specialized CoRE Stack meaning decoder."""
+def decode_generic_stac_vector_feature(
+    props: Dict[str, Any],
+    table_columns: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Universal future-layer decoder: automatically detects time-series & key stats on ANY new STAC vector."""
+    if not props:
+        return None
+    # Group multi-year numeric columns by prefix: e.g. pm25_2015..pm25_2024 or 2017..2025
+    grouped: Dict[str, List[Tuple[str, float]]] = {}
+    for k, v in props.items():
+        ks = str(k)
+        fv = _to_float(v)
+        if fv is None:
+            continue
+        m_pref = re.match(r"^(.+?)_((?:19|20)\d{2})$", ks)
+        m_bare = re.match(r"^((?:19|20)\d{2})$", ks)
+        if m_pref:
+            grouped.setdefault(m_pref.group(1), []).append((m_pref.group(2), fv))
+        elif m_bare:
+            grouped.setdefault("value", []).append((m_bare.group(1), fv))
+
+    best_metric = ""
+    best_series: List[Tuple[str, float]] = []
+    for metric, pairs in grouped.items():
+        if len(pairs) >= 2 and len(pairs) > len(best_series):
+            best_metric = metric
+            best_series = sorted(pairs, key=lambda p: p[0])
+
+    if not best_series:
+        return None
+
+    nice_metric = best_metric.replace("_", " ").strip().title()
+    y0, v0 = best_series[0]
+    y1, v1 = best_series[-1]
+    delta = v1 - v0
+    return {
+        "kind": "generic_timeseries",
+        "metric_name": nice_metric,
+        "series": best_series,
+        "verdict": (
+            f"Auto-detected {nice_metric} time series ({y0}–{y1}): "
+            f"{v0:.2f} → {v1:.2f} (change: {delta:+.2f})."
+        ),
+    }
+
+
+def decode_vector_feature(
+    layer_key: str,
+    props: Dict[str, Any],
+    *,
+    table_columns: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Dispatch a vector polygon/line/point feature to its specialized or universal future-layer decoder."""
     lk = (layer_key or "").lower()
     if lk in ("change_in_well_depth_vector", "water_balance_fortnightly_vector"):
         return decode_water_balance_feature(props)
@@ -882,11 +1178,15 @@ def decode_vector_feature(layer_key: str, props: Dict[str, Any]) -> Optional[Dic
         return decode_aquifer_and_soge_feature(props)
     if lk == "terrain_vector":
         return decode_terrain_feature(props)
-    if lk in ("admin_boundaries_vector", "antyodaya_2020_vector"):
+    if lk == "antyodaya_2020_vector":
+        return decode_antyodaya_feature(props)
+    if lk == "admin_boundaries_vector":
         return decode_village_antyodaya_feature(props)
+    if lk == "drainage_lines_vector":
+        return decode_drainage_line_feature(props)
     if lk == "nrega_vector":
         return decode_nrega_feature(props)
-    return None
+    return decode_generic_stac_vector_feature(props, table_columns=table_columns)
 
 
 def synthesize_site_takeaways(
@@ -951,6 +1251,8 @@ def synthesize_site_takeaways(
             bullets.append(dec["verdict"])
         elif kind == "lulc_cropping" and (dec.get("single_kharif_share_pct") or 0) >= 65.0:
             stresses.append("Rainfed Single-Kharif Dominance")
+        elif kind == "antyodaya" and dec.get("low_dimensions"):
+            stresses.append(f"Welfare Gap: {dec['low_dimensions'][0]}")
 
     if not bullets and (raster_hits or vector_hits):
         bullets.append(
