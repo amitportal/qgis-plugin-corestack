@@ -63,7 +63,13 @@ from .core import (
     infer_corestack_layer_key,
     interpret_raster_value,
     render_histogram_png_base64,
+    render_sparkline_png_base64,
+    sample_flow_elevation_profile,
+    simulate_dem_surface_flow_field,
+    trace_dem_raindrop_path,
+    trace_drainage_stream_network,
 )
+from .styling import make_directional_arrow_line_symbol
 
 _CHOROPLETH_RAMP = ("#eff3ff", "#bdd7e7", "#6baed6", "#3182bd", "#08519c")
 _LOG = logging.getLogger(__name__)
@@ -393,6 +399,9 @@ def create_categorized_memory_layer(
     group_name: str = "CoRE Stack Analytics",
     analytic_id: str = "",
     replace_existing: bool = True,
+    directional_arrows: bool = False,
+    line_widths: Optional[Dict[str, float]] = None,
+    dashed_categories: Optional[Sequence[str]] = None,
 ) -> QgsVectorLayer:
     """Create a styled Polygon, LineString, or Point categorized memory layer in QGIS (replacing prior runs cleanly)."""
     project = QgsProject.instance()
@@ -448,10 +457,23 @@ def create_categorized_memory_layer(
 
     try:
         categories = []
+        width_map = dict(line_widths or {})
+        dashed_set = set(dashed_categories or ())
         for cat_val, hex_col in category_colors.items():
             if geom_family == "LineString":
-                sym = QgsLineSymbol.createSimple({"color": hex_col, "width": "1.1"})
-                sym.setOpacity(0.92)
+                wid = float(width_map.get(cat_val, 1.1))
+                if directional_arrows:
+                    sym = make_directional_arrow_line_symbol(
+                        hex_col,
+                        width_mm=wid,
+                        arrow_size_mm=max(1.8, min(3.4, wid * 2.2)),
+                        interval_mm=10.5,
+                        dashed=(cat_val in dashed_set),
+                        opacity=0.94,
+                    )
+                else:
+                    sym = QgsLineSymbol.createSimple({"color": hex_col, "width": f"{wid:.2f}"})
+                    sym.setOpacity(0.92)
             elif geom_family == "Point":
                 sym = QgsMarkerSymbol.createSimple(
                     {"color": hex_col, "outline_color": "#ffffff", "size": "3.8"}
@@ -470,7 +492,7 @@ def create_categorized_memory_layer(
     root = project.layerTreeRoot() if hasattr(project, "layerTreeRoot") else None
     if root is not None:
         top = root.findGroup("CoRE Stack") or root.insertGroup(0, "CoRE Stack")
-        sub = top.findGroup(group_name) or top.addGroup(group_name)
+        sub = top.findGroup(group_name) or top.insertGroup(0, group_name)
         project.addMapLayer(layer, False)
         sub.insertLayer(0, layer)
     else:
@@ -974,3 +996,472 @@ def create_watershed_print_layout(
         except Exception as exc:
             _LOG.debug("openLayoutDesigner skipped: %s", exc)
     return layout
+
+
+# ---------------------------------------------------------------------------
+# Water Flow Visualization, Raindrop Tracing & Regional DEM Runoff Simulation
+# ---------------------------------------------------------------------------
+
+def find_best_loaded_dem_layer(project: Optional[QgsProject] = None) -> Optional[QgsRasterLayer]:
+    """Return a loaded CoRE Stack DEM or any user-loaded elevation/DEM raster in QGIS."""
+    proj = project or QgsProject.instance()
+    if not hasattr(proj, "mapLayers"):
+        return None
+    fallback: Optional[QgsRasterLayer] = None
+    dem_tokens = ("dem", "elev", "srtm", "alos", "cartodem", "aster", "dtm", "fabdem", "copernicus_dem")
+    for lyr in proj.mapLayers().values():
+        if not isinstance(lyr, QgsRasterLayer):
+            continue
+        prov = lyr.providerType() if hasattr(lyr, "providerType") else ""
+        if prov in ("wms", "xyz"):
+            continue
+        ckey = str(lyr.customProperty("corestack/layer_key", "") or "") if hasattr(lyr, "customProperty") else ""
+        if ckey == "dem_raster":
+            return lyr
+        lname = lyr.name().lower()
+        if any(tok in lname for tok in dem_tokens) and "slope" not in lname and "depression" not in lname:
+            fallback = fallback or lyr
+    return fallback
+
+
+def find_best_loaded_drainage_layer(project: Optional[QgsProject] = None) -> Optional[QgsVectorLayer]:
+    """Return a loaded CoRE Stack Drainage Lines layer or any user stream/river LineString layer."""
+    proj = project or QgsProject.instance()
+    if not hasattr(proj, "mapLayers"):
+        return None
+    fallback: Optional[QgsVectorLayer] = None
+    stream_tokens = ("drain", "stream", "river", "nala", "canal", "channel", "hydro")
+    for lyr in proj.mapLayers().values():
+        if not isinstance(lyr, QgsVectorLayer):
+            continue
+        gtype = lyr.geometryType() if hasattr(lyr, "geometryType") else QgsWkbTypes.GeometryType.PolygonGeometry
+        if gtype != QgsWkbTypes.GeometryType.LineGeometry:
+            continue
+        ckey = str(lyr.customProperty("corestack/layer_key", "") or "") if hasattr(lyr, "customProperty") else ""
+        if ckey == "drainage_lines_vector":
+            return lyr
+        lname = lyr.name().lower()
+        if any(tok in lname for tok in stream_tokens) and "water flow path" not in lname and "terrain water flow" not in lname:
+            fallback = fallback or lyr
+    return fallback
+
+
+def _extract_vector_layer_features_wgs84(layer: QgsVectorLayer) -> List[Dict[str, Any]]:
+    """Extract GeoJSON-style feature dicts in EPSG:4326 from any loaded QgsVectorLayer."""
+    project = QgsProject.instance()
+    wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
+    l_crs = layer.crs() if hasattr(layer, "crs") else wgs84
+    xform = (
+        QgsCoordinateTransform(l_crs, wgs84, project)
+        if (l_crs is not None and l_crs.isValid() and l_crs.authid() != "EPSG:4326")
+        else None
+    )
+    field_names = [f.name() for f in layer.fields()] if hasattr(layer, "fields") else []
+    feats_out: List[Dict[str, Any]] = []
+    for feat in layer.getFeatures():
+        g = QgsGeometry(feat.geometry())
+        if g.isEmpty():
+            continue
+        if xform is not None and hasattr(g, "transform"):
+            try:
+                g.transform(xform)
+            except Exception as exc:
+                _LOG.debug("Drainage feature transform skipped: %s", exc)
+                continue
+        geom_dict = None
+        if hasattr(g, "asJson"):
+            try:
+                raw = g.asJson()
+                if raw:
+                    geom_dict = json.loads(raw)
+            except Exception as exc:
+                _LOG.debug("asJson skipped for drainage feature: %s", exc)
+        if geom_dict is None:
+            continue
+        attrs = list(feat.attributes())
+        props = {field_names[i]: attrs[i] for i in range(min(len(field_names), len(attrs)))}
+        feats_out.append({"type": "Feature", "properties": props, "geometry": geom_dict})
+    return feats_out
+
+
+def _make_dem_point_sampler(dem_layer: QgsRasterLayer):
+    project = QgsProject.instance()
+    wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
+    l_crs = dem_layer.crs() if hasattr(dem_layer, "crs") else wgs84
+    xform = (
+        QgsCoordinateTransform(wgs84, l_crs, project)
+        if (l_crs is not None and l_crs.isValid() and l_crs.authid() != "EPSG:4326")
+        else None
+    )
+    dp = dem_layer.dataProvider() if hasattr(dem_layer, "dataProvider") else None
+
+    def _sample(lon: float, lat: float) -> Optional[float]:
+        if dp is None or not hasattr(dp, "sample"):
+            return None
+        pt = QgsPointXY(lon, lat)
+        if xform is not None:
+            pt = xform.transform(pt)
+        val, ok = dp.sample(pt, 1)
+        if ok and val is not None and math.isfinite(float(val)):
+            return float(val)
+        return None
+
+    return _sample
+
+
+def run_raindrop_and_stream_flow_trace_qgis(
+    lat: float,
+    lon: float,
+    *,
+    drainage_fc: Optional[Dict[str, Any]] = None,
+    dem_layer: Optional[QgsRasterLayer] = None,
+    scope_id: str = "map",
+    window_pad_deg: float = 0.08,
+) -> Dict[str, Any]:
+    """Trace overland DEM runoff + directed drainage channel path + upstream tributaries from (lat, lon)."""
+    if dem_layer is None:
+        dem_layer = find_best_loaded_dem_layer()
+    drain_features: List[Dict[str, Any]] = list((drainage_fc or {}).get("features") or [])
+    if not drain_features:
+        loaded_drain = find_best_loaded_drainage_layer()
+        if loaded_drain is not None:
+            drain_features = _extract_vector_layer_features_wgs84(loaded_drain)
+
+    if dem_layer is None and not drain_features:
+        raise ValueError(
+            "Load a Drainage Lines layer or a DEM raster (or select a CoRE Stack block) to trace water flow."
+        )
+
+    overland_res: Optional[Dict[str, Any]] = None
+    stream_res: Optional[Dict[str, Any]] = None
+    flow_features: List[Dict[str, Any]] = []
+    combined_downstream_coords: List[Tuple[float, float]] = []
+
+    # Stage A — Overland D8 hillslope descent on DEM (when any DEM raster is available)
+    if dem_layer is not None:
+        wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
+        dem_ext = dem_layer.extent()
+        dem_crs = dem_layer.crs() if hasattr(dem_layer, "crs") else wgs84
+        if dem_crs is not None and dem_crs.isValid() and dem_crs.authid() != "EPSG:4326":
+            try:
+                dem_ext = QgsCoordinateTransform(dem_crs, wgs84, QgsProject.instance()).transformBoundingBox(dem_ext)
+            except Exception as exc:
+                _LOG.debug("DEM extent transform skipped: %s", exc)
+        win_w = max(dem_ext.xMinimum(), lon - window_pad_deg)
+        win_e = min(dem_ext.xMaximum(), lon + window_pad_deg)
+        win_s = max(dem_ext.yMinimum(), lat - window_pad_deg)
+        win_n = min(dem_ext.yMaximum(), lat + window_pad_deg)
+        if win_e > win_w + 1e-4 and win_n > win_s + 1e-4:
+            win_rect = QgsRectangle(win_w, win_s, win_e, win_n)
+            dem_grid = _sample_raster_grid_for_extent(dem_layer, win_rect, 130, 130)
+            overland_res = trace_dem_raindrop_path(
+                dem_grid,
+                (win_w, win_s, win_e, win_n),
+                lon,
+                lat,
+                drainage_features=drain_features or None,
+                stream_snap_m=65.0,
+            )
+
+    # Stage B — Stream Channel & Upstream Tributary Network Trace
+    stream_seed_lon, stream_seed_lat = lon, lat
+    if overland_res and overland_res.get("found") and overland_res.get("overland_coords"):
+        ov_coords = overland_res["overland_coords"]
+        if len(ov_coords) >= 2:
+            flow_features.append(
+                {
+                    "type": "Feature",
+                    "properties": {
+                        "flow_role": "Overland Hillslope Runoff",
+                        "hop": 0,
+                        "stream_order": 0,
+                        "length_km": overland_res["overland_km"],
+                    },
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[p[0], p[1]] for p in ov_coords],
+                    },
+                }
+            )
+            combined_downstream_coords.extend(ov_coords)
+        if overland_res.get("stream_entry_point"):
+            stream_seed_lon, stream_seed_lat = overland_res["stream_entry_point"]
+        elif overland_res.get("end_point"):
+            stream_seed_lon, stream_seed_lat = overland_res["end_point"]
+
+    if drain_features:
+        stream_res = trace_drainage_stream_network(drain_features, stream_seed_lon, stream_seed_lat)
+        if stream_res.get("found"):
+            # If no DEM was loaded (or overland didn't quite reach the stream), add a clean connector to stream entry
+            snap_pt = stream_res.get("snap_point")
+            if snap_pt and not (overland_res and overland_res.get("reached_stream")):
+                conn_start = (stream_seed_lon, stream_seed_lat)
+                if conn_start != snap_pt:
+                    flow_features.append(
+                        {
+                            "type": "Feature",
+                            "properties": {
+                                "flow_role": "Overland Hillslope Runoff",
+                                "hop": 0,
+                                "stream_order": 0,
+                                "length_km": round((stream_res.get("snap_distance_m") or 0.0) / 1000.0, 3),
+                            },
+                            "geometry": {
+                                "type": "LineString",
+                                "coordinates": [[conn_start[0], conn_start[1]], [snap_pt[0], snap_pt[1]]],
+                            },
+                        }
+                    )
+                    if not combined_downstream_coords:
+                        combined_downstream_coords.extend([conn_start, snap_pt])
+                    else:
+                        combined_downstream_coords.append(snap_pt)
+            flow_features.extend(stream_res["feature_collection"]["features"])
+            if stream_res.get("downstream_coords"):
+                combined_downstream_coords.extend(stream_res["downstream_coords"])
+
+    if not flow_features:
+        raise ValueError("Could not trace a downhill water-flow path at the clicked location (outside DEM/drainage bounds).")
+
+    # Stage C — Longitudinal Elevation Profile PNG Chart
+    profile_pts: List[Tuple[float, float]] = []
+    if dem_layer is not None and len(combined_downstream_coords) >= 2:
+        profile_pts = sample_flow_elevation_profile(combined_downstream_coords, _make_dem_point_sampler(dem_layer))
+    elif overland_res and overland_res.get("elevation_profile"):
+        profile_pts = overland_res["elevation_profile"]
+
+    profile_b64 = ""
+    start_elev_m = None
+    end_elev_m = None
+    total_drop_m = None
+    if len(profile_pts) >= 2:
+        start_elev_m = profile_pts[0][1]
+        end_elev_m = profile_pts[-1][1]
+        total_drop_m = round(max(0.0, start_elev_m - end_elev_m), 1)
+        profile_b64 = render_sparkline_png_base64([p[1] for p in profile_pts], line_color="#0284c7", zero_line=False)
+
+    outlet_pt = (
+        stream_res["outlet_point"]
+        if (stream_res and stream_res.get("outlet_point"))
+        else (overland_res["end_point"] if overland_res else combined_downstream_coords[-1])
+    )
+    overland_km = overland_res["overland_km"] if (overland_res and overland_res.get("found")) else round(
+        (stream_res.get("snap_distance_m") or 0.0) / 1000.0 if stream_res else 0.0, 3
+    )
+    downstream_km = stream_res["downstream_km"] if (stream_res and stream_res.get("found")) else 0.0
+    total_flow_km = round(overland_km + downstream_km, 2)
+    mean_gradient_pct = (
+        round((total_drop_m / max(10.0, total_flow_km * 1000.0)) * 100.0, 2)
+        if (total_drop_m is not None and total_flow_km > 0)
+        else None
+    )
+
+    # Render directional arrow flow path layer & drop/outlet markers on QGIS canvas
+    lines_layer = create_categorized_memory_layer(
+        f"Water Flow Path ({lat:.4f}, {lon:.4f})",
+        {"type": "FeatureCollection", "features": flow_features},
+        category_field="flow_role",
+        category_colors={
+            "Overland Hillslope Runoff": "#d97706",
+            "Downstream Flow Path to Outlet": "#1d4ed8",
+            "Upstream Contributing Tributaries": "#38bdf8",
+        },
+        group_name="Water Flow & Hydrology",
+        analytic_id=f"water_flow_lines:{scope_id}",
+        replace_existing=True,
+        directional_arrows=True,
+        line_widths={
+            "Overland Hillslope Runoff": 0.90,
+            "Downstream Flow Path to Outlet": 1.35,
+            "Upstream Contributing Tributaries": 0.65,
+        },
+        dashed_categories=("Overland Hillslope Runoff",),
+    )
+
+    pt_feats = [
+        {
+            "type": "Feature",
+            "properties": {"marker_role": "Raindrop / Source Point", "lat": round(lat, 5), "lon": round(lon, 5)},
+            "geometry": {"type": "Point", "coordinates": [lon, lat]},
+        }
+    ]
+    if outlet_pt is not None:
+        end_lbl = (
+            "Natural Ponding Sink"
+            if (overland_res and overland_res.get("stopped_at_sink") and not (stream_res and stream_res.get("found")))
+            else "Downstream Outlet"
+        )
+        pt_feats.append(
+            {
+                "type": "Feature",
+                "properties": {"marker_role": end_lbl, "lat": round(outlet_pt[1], 5), "lon": round(outlet_pt[0], 5)},
+                "geometry": {"type": "Point", "coordinates": [outlet_pt[0], outlet_pt[1]]},
+            }
+        )
+    pts_layer = create_categorized_memory_layer(
+        "Water Flow Drop & Outlet Markers",
+        {"type": "FeatureCollection", "features": pt_feats},
+        category_field="marker_role",
+        category_colors={
+            "Raindrop / Source Point": "#dc2626",
+            "Downstream Outlet": "#0f766e",
+            "Natural Ponding Sink": "#7c3aed",
+        },
+        group_name="Water Flow & Hydrology",
+        analytic_id=f"water_flow_pts:{scope_id}",
+        replace_existing=True,
+    )
+
+    return {
+        "lat": round(lat, 5),
+        "lon": round(lon, 5),
+        "lines_layer": lines_layer,
+        "points_layer": pts_layer,
+        "overland_km": overland_km,
+        "downstream_km": downstream_km,
+        "total_flow_km": total_flow_km,
+        "upstream_tributary_count": stream_res["upstream_tributary_count"] if stream_res else 0,
+        "upstream_channel_km": stream_res["upstream_channel_km"] if stream_res else 0.0,
+        "orders_traversed": stream_res["orders_traversed"] if stream_res else [],
+        "confluence_count": stream_res["confluence_count"] if stream_res else 0,
+        "used_dem": dem_layer is not None,
+        "used_drainage": bool(stream_res and stream_res.get("found")),
+        "stopped_at_sink": bool(overland_res and overland_res.get("stopped_at_sink")),
+        "start_elev_m": start_elev_m,
+        "end_elev_m": end_elev_m,
+        "total_drop_m": total_drop_m,
+        "mean_gradient_pct": mean_gradient_pct,
+        "profile_png_b64": profile_b64,
+        "outlet_point": outlet_pt,
+    }
+
+
+def run_terrain_surface_flow_simulation_qgis(
+    dem_layer: QgsRasterLayer,
+    extent_wgs84: QgsRectangle,
+    *,
+    grid_dim: int = 115,
+    scope_id: str = "map",
+) -> Dict[str, Any]:
+    """Simulate regional D8 surface flow direction arrows, valley corridors, and ponding sinks from any DEM."""
+    width_deg = max(1e-6, extent_wgs84.width())
+    height_deg = max(1e-6, extent_wgs84.height())
+    aspect = width_deg / height_deg
+    cols = grid_dim if aspect >= 1.0 else max(28, int(round(grid_dim * aspect)))
+    rows = max(28, int(round(grid_dim / aspect))) if aspect >= 1.0 else grid_dim
+
+    dem_grid = _sample_raster_grid_for_extent(dem_layer, extent_wgs84, cols, rows)
+    sim = simulate_dem_surface_flow_field(
+        dem_grid,
+        (extent_wgs84.xMinimum(), extent_wgs84.yMinimum(), extent_wgs84.xMaximum(), extent_wgs84.yMaximum()),
+        arrow_stride=max(4, min(cols, rows) // 18),
+        channel_threshold_cells=max(14, (rows * cols) // 550),
+    )
+
+    lines_layer = create_categorized_memory_layer(
+        f"Terrain Water Flow & Runoff ({dem_layer.name()[:24]})",
+        sim["lines_collection"],
+        category_field="flow_role",
+        category_colors={
+            "Major Valley Flow Corridor": "#1e3a8a",
+            "Collector Nala / Runoff Channel": "#0284c7",
+            "Hillslope Overland Flow": "#38bdf8",
+        },
+        group_name="Water Flow & Hydrology",
+        analytic_id=f"terrain_flow_lines:{scope_id}",
+        replace_existing=True,
+        directional_arrows=True,
+        line_widths={
+            "Major Valley Flow Corridor": 1.30,
+            "Collector Nala / Runoff Channel": 0.80,
+            "Hillslope Overland Flow": 0.44,
+        },
+    )
+    sinks_layer = None
+    if sim["sinks_collection"]["features"]:
+        sinks_layer = create_categorized_memory_layer(
+            "Natural Ponding & Depression Sinks",
+            sim["sinks_collection"],
+            category_field="flow_role",
+            category_colors={"Natural Ponding / Depression Sink": "#0d9488"},
+            group_name="Water Flow & Hydrology",
+            analytic_id=f"terrain_flow_sinks:{scope_id}",
+            replace_existing=True,
+        )
+
+    return {
+        "dem_name": dem_layer.name(),
+        "lines_layer": lines_layer,
+        "sinks_layer": sinks_layer,
+        "summary": sim["summary"],
+    }
+
+
+def render_water_flow_trace_html(info: Dict[str, Any]) -> str:
+    """Render practitioner-friendly hydrological flow summary + longitudinal elevation profile PNG."""
+    orders = info.get("orders_traversed") or []
+    order_str = " → ".join(f"Order {o}" for o in orders) if orders else "Overland Hillslope (DEM)"
+    parts = [
+        "<html><body style='font-family:sans-serif;font-size:12px;color:#1e293b;'>",
+        f"<h3 style='margin:0 0 4px 0;color:#0f4c5c;'>Water Flow Path from ({info['lat']}, {info['lon']})</h3>",
+        "<div style='background:#f0f9ff;border:1px solid #bae6fd;border-radius:4px;padding:6px 8px;font-size:11px;margin-bottom:6px;'>"
+        f"<b>Total Downstream Travel:</b> {info['total_flow_km']:.2f} km "
+        f"(Overland: {info['overland_km']:.2f} km · Stream Channel: {info['downstream_km']:.2f} km)<br/>"
+        f"<b>Channel Progression:</b> {html_lib.escape(order_str)}"
+        + (f" ({info['confluence_count']} confluence(s))" if info.get("confluence_count") else "")
+        + "<br/>"
+        f"<b>Upstream Contributing Tributaries:</b> {info['upstream_tributary_count']} segments ({info['upstream_channel_km']:.2f} km)",
+    ]
+    if info.get("start_elev_m") is not None and info.get("end_elev_m") is not None:
+        grad_part = f" · Avg Slope: <b>{info['mean_gradient_pct']}%</b>" if info.get("mean_gradient_pct") is not None else ""
+        parts.append(
+            f"<br/><b>Elevation Drop:</b> {info['start_elev_m']:.1f} m → {info['end_elev_m']:.1f} m "
+            f"(<b>Δ {info['total_drop_m']:.1f} m</b>{grad_part})"
+        )
+    parts.append("</div>")
+
+    if info.get("profile_png_b64"):
+        parts.append(
+            html_chart_img(
+                info["profile_png_b64"],
+                f"Longitudinal Elevation Profile ({info['start_elev_m']:.0f} m → {info['end_elev_m']:.0f} m over {info['total_flow_km']:.2f} km)",
+            )
+        )
+
+    # Actionable NRM insight based on terrain slope & stream order
+    recs: List[str] = []
+    if info.get("overland_km", 0) >= 0.15:
+        recs.append("Amber dashed arrows show overland hillslope runoff before entering the stream — ideal zone for field bunds, contour trenches, or diversion drains.")
+    if orders and orders[0] <= 2:
+        recs.append(f"Enters a headwater Order {orders[0]} stream — suitable for loose-boulder gully plugs, gabion structures, or small percolation tanks.")
+    elif orders and orders[0] >= 3:
+        recs.append(f"Enters an Order {orders[0]} mid-order channel with {info['upstream_tributary_count']} upstream tributaries — assess peak discharge and treat upstream ridge rills first.")
+    if info.get("stopped_at_sink") and not info.get("used_drainage"):
+        recs.append("Overland runoff terminates in a natural topographic depression — potential farm-pond or recharge-pit storage location.")
+    if recs:
+        parts.append("<ul style='margin:4px 0 0 16px;padding:0;font-size:11px;color:#334155;'>")
+        for r in recs:
+            parts.append(f"<li>{html_lib.escape(r)}</li>")
+        parts.append("</ul>")
+    parts.append("</body></html>")
+    return "\n".join(parts)
+
+
+def render_surface_flow_simulation_html(info: Dict[str, Any]) -> str:
+    """Render regional DEM terrain flow direction & runoff accumulation summary."""
+    s = info["summary"]
+    parts = [
+        "<html><body style='font-family:sans-serif;font-size:12px;color:#1e293b;'>",
+        f"<h3 style='margin:0 0 4px 0;color:#0f4c5c;'>Simulated Surface Water Flow — {html_lib.escape(info['dem_name'])}</h3>",
+        "<div style='background:#f0fdfa;border:1px solid #99f6e4;border-radius:4px;padding:6px 8px;font-size:11px;margin-bottom:6px;'>"
+        f"<b>Elevation Range:</b> {s['min_elev_m']:.0f} m – {s['max_elev_m']:.0f} m (Relief: <b>{s['relief_m']:.0f} m</b>)<br/>"
+        f"<b>Peak Runoff Corridor Catchment:</b> {s['max_catchment_ha']:,.1f} ha · "
+        f"<b>Steep Slopes (&ge;8%):</b> {s['steep_area_pct']:.1f}%<br/>"
+        f"<b>Mapped Flow Vectors:</b> {s['hillslope_arrows']} hillslope arrows · "
+        f"{s['collector_cells']} collector cells · {s['valley_corridor_cells']} valley corridor cells · "
+        f"<b>{s['sink_count']} natural ponding sinks</b></div>"
+        "<p style='font-size:11px;color:#334155;'>Sky-blue arrows show downhill hillside drainage; ocean-blue lines mark "
+        "collector nalas; deep-navy arrows show major valley runoff corridors; teal points highlight natural topographic "
+        "depressions where surface water pools naturally.</p></body></html>",
+    ]
+    return "\n".join(parts)

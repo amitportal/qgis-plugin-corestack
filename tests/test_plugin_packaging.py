@@ -546,6 +546,8 @@ def _install_fake_qgis():
                 )
             if self.kind == "point" and isinstance(self.data, QgsPointXY):
                 return json.dumps({"type": "Point", "coordinates": [self.data.x(), self.data.y()]})
+            if self.kind == "line" and self.data:
+                return json.dumps({"type": "LineString", "coordinates": [[p.x(), p.y()] for p in self.data]})
             return ""
 
         def contains(self, other):
@@ -984,6 +986,9 @@ def _install_fake_qgis():
         def parameterAsVectorLayer(self, p, k, _c):
             return p.get(k)
 
+        def parameterAsRasterLayer(self, p, k, _c):
+            return p.get(k)
+
         def parameterAsString(self, p, k, _c):
             return str(p.get(k, ""))
 
@@ -1156,10 +1161,12 @@ def _install_fake_qgis():
     class QgsProcessing:
         class SourceType:
             TypeVectorAnyGeometry = 0
+            TypeVectorLine = 1
             TypeVectorPolygon = 2
             TypeVector = 5
 
         TypeVectorAnyGeometry = 0
+        TypeVectorLine = 1
         TypeVectorPolygon = 2
         TypeVector = 5
 
@@ -1167,6 +1174,7 @@ def _install_fake_qgis():
         class Type:
             NoGeometry = 0
             Point = 1
+            LineString = 2
             Polygon = 3
 
         class GeometryType:
@@ -1176,6 +1184,7 @@ def _install_fake_qgis():
 
         NoGeometry = 0
         Point = 1
+        LineString = 2
         Polygon = 3
         PointGeometry = 0
         LineGeometry = 1
@@ -1236,6 +1245,7 @@ def _install_fake_qgis():
     core_mod.QgsProcessingParameterFeatureSink = _Param
     core_mod.QgsProcessingParameterFeatureSource = _Param
     core_mod.QgsProcessingParameterNumber = _Param
+    core_mod.QgsProcessingParameterRasterLayer = _Param
     core_mod.QgsProcessingParameterString = _Param
     core_mod.QgsProcessingParameterVectorLayer = _Param
     core_mod.QgsProcessingProvider = QgsProcessingProvider
@@ -1351,7 +1361,10 @@ class _FakeFeedback:
 
 class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
     def test_plugins_qgis_org_zip_compliance(self):
-        zip_path = ROOT / "dist" / "qgis-corestack-0.3.0.zip"
+        meta_cfg = configparser.ConfigParser()
+        meta_cfg.read(ROOT / "corestack_qgis" / "metadata.txt", encoding="utf-8")
+        ver = meta_cfg["general"]["version"].strip()
+        zip_path = ROOT / "dist" / f"qgis-corestack-{ver}.zip"
         self.assertTrue(zip_path.is_file(), f"Run scripts/package_plugin.py first: {zip_path}")
         with zipfile.ZipFile(zip_path, "r") as zf:
             names = zf.namelist()
@@ -1371,6 +1384,7 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             self.assertIn("corestack_qgis/core/meaning.py", names)
             self.assertIn("corestack_qgis/core/charts.py", names)
             self.assertIn("corestack_qgis/core/analytics.py", names)
+            self.assertIn("corestack_qgis/core/water_flow.py", names)
             self.assertIn("corestack_qgis/resources/stac_catalog_index.json", names)
             self.assertIn("corestack_qgis/resources/stac_metadata_registry.json", names)
 
@@ -1387,7 +1401,7 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             cfg = configparser.ConfigParser()
             cfg.read_string(zf.read("corestack_qgis/metadata.txt").decode("utf-8"))
             self.assertEqual(cfg["general"]["name"], "CoRE Stack Explorer")
-            self.assertEqual(cfg["general"]["version"], "0.3.0")
+            self.assertEqual(cfg["general"]["version"], ver)
             self.assertEqual(cfg["general"]["author"], "Amit Kumar")
             self.assertEqual(cfg["general"]["email"], "k.a.m.i.t@protonmail.com")
             self.assertEqual(cfg["general"]["hasProcessingProvider"], "yes")
@@ -1469,7 +1483,7 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             self.assertEqual(len(locators), 1)
             self.assertEqual(len(QgsApplication.processingRegistry().providers), 1)
 
-            # 1. Verify Provider name & all 9 Processing algorithms
+            # 1. Verify Provider name & all 10 Processing algorithms
             provider = QgsApplication.processingRegistry().providers[0]
             self.assertEqual(provider.name(), "CoRE Stack")
             algs = {a.name(): a for a in provider._algs}
@@ -1485,6 +1499,7 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
                     "batch_stac_dossier",
                     "socio_env_stac_synthesis",
                     "enrich_location_codes",
+                    "simulate_water_flow",
                 },
             )
 
@@ -1736,6 +1751,33 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             self.assertEqual(sink.features[0]["digipin"], "39J-49LL-8T4")
             self.assertTrue(sink.features[0]["cs_handle"].startswith("CS-MWS:12_999@"))
 
+            # Verify 10th Processing algorithm: simulate_water_flow (DEM surface flow + raindrop trace)
+            r_dem = QgsRasterLayer(
+                "dem.tif",
+                "DEM Raster (Masalia)",
+                "gdal",
+                sample_fn=lambda x, y: 120.0 + abs(x - 87.15) * 200.0 + (y - 24.0) * 150.0,
+            )
+            r_dem.setCustomProperty("corestack/layer_key", "dem_raster")
+            project.addMapLayer(r_dem)
+            flow_sink = _FakeSink()
+            flow_res = algs["simulate_water_flow"].processAlgorithm(
+                {"DEM_LAYER": r_dem, "START_POINT": "", "GRID_DIM": 28, "OUTPUT": flow_sink},
+                ctx,
+                fb,
+            )
+            self.assertGreater(len(flow_sink.features), 5)
+            self.assertIn("terrain_surface_flow", flow_res["SUMMARY_JSON"])
+
+            from corestack_qgis.qgis_integrations import (
+                render_water_flow_trace_html,
+                run_raindrop_and_stream_flow_trace_qgis,
+            )
+
+            wf_info = run_raindrop_and_stream_flow_trace_qgis(24.20, 87.10, dem_layer=r_dem, scope_id="test")
+            self.assertGreater(wf_info["total_flow_km"], 0.5)
+            self.assertIn("data:image/png;base64,", render_water_flow_trace_html(wf_info))
+
             vl = QgsVectorLayer("memory", "Drought", "ogr")
             vl._fields.append(QgsField("w_sev_2022", QVariant.Int))
             with tempfile.NamedTemporaryFile("w", suffix=".qml", delete=False) as tf:
@@ -1788,10 +1830,10 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
         """Enforce zero Bandit B101/B110/B112/B310, zero Flake8 E741, and zero Qt6 unscoped enum regressions."""
         pkg_dir = ROOT / "corestack_qgis"
         unscoped_re = re.compile(
-            r"\b(?:QgsWkbTypes\.(?:PolygonGeometry|LineGeometry|PointGeometry|Polygon|Point|NoGeometry)"
+            r"\b(?:QgsWkbTypes\.(?:PolygonGeometry|LineGeometry|PointGeometry|Polygon|Point|LineString|NoGeometry)"
             r"|QgsUnitTypes\.(?:LayoutMillimeters|DistanceKilometers)"
             r"|QgsRaster\.IdentifyFormatValue"
-            r"|QgsProcessing\.(?:TypeVector|TypeVectorAnyGeometry|TypeVectorPolygon)"
+            r"|QgsProcessing\.(?:TypeVector|TypeVectorAnyGeometry|TypeVectorPolygon|TypeVectorLine)"
             r"|QgsProcessingParameterNumber\.Integer)\b"
             r"|\.exec_\b"
         )

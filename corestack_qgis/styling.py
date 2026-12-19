@@ -15,6 +15,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+import qgis.core as _qgis_core
 from qgis.core import (
     QgsCategorizedSymbolRenderer,
     QgsFillSymbol,
@@ -37,6 +38,92 @@ _LOG = logging.getLogger(__name__)
 
 # Viridis-inspired accessible 5-class choropleth ramp
 _CHOROPLETH_RAMP = ("#440154", "#3b528b", "#21918c", "#5ec962", "#fde725")
+
+
+def make_directional_arrow_line_symbol(
+    color_hex: str,
+    *,
+    width_mm: float = 0.75,
+    arrow_size_mm: float = 2.3,
+    interval_mm: float = 11.0,
+    dashed: bool = False,
+    opacity: float = 0.92,
+) -> QgsLineSymbol:
+    """Build a PyQGIS line symbol decorated with downstream-pointing directional arrowheads (>)."""
+    props = {
+        "color": color_hex,
+        "width": f"{width_mm:.2f}",
+        "line_style": "dash" if dashed else "solid",
+    }
+    sym = QgsLineSymbol.createSimple(props)
+    marker_line_cls = getattr(_qgis_core, "QgsMarkerLineSymbolLayer", None)
+    if marker_line_cls is not None and hasattr(sym, "appendSymbolLayer"):
+        try:
+            arrow_sub = QgsMarkerSymbol.createSimple(
+                {
+                    "name": "filled_arrowhead",
+                    "color": color_hex,
+                    "outline_color": "#ffffff",
+                    "outline_width": "0.15",
+                    "size": f"{arrow_size_mm:.2f}",
+                }
+            )
+            ml = marker_line_cls(True)
+            if hasattr(ml, "setSubSymbol"):
+                ml.setSubSymbol(arrow_sub)
+            if hasattr(ml, "setInterval"):
+                ml.setInterval(float(interval_mm))
+            qgis_ns = getattr(_qgis_core, "Qgis", None)
+            placement_enum = getattr(qgis_ns, "MarkerLinePlacement", None) if qgis_ns is not None else None
+            if placement_enum is not None and hasattr(ml, "setPlacement"):
+                p_interval = getattr(placement_enum, "Interval", None)
+                p_center = getattr(placement_enum, "CentralPoint", None)
+                if p_interval is not None and p_center is not None:
+                    ml.setPlacement(p_interval | p_center)
+                elif p_center is not None:
+                    ml.setPlacement(p_center)
+            sym.appendSymbolLayer(ml)
+        except Exception as exc:
+            _LOG.debug("Directional arrowhead overlay skipped: %s", exc)
+    if hasattr(sym, "setOpacity"):
+        sym.setOpacity(opacity)
+    return sym
+
+
+def apply_drainage_flow_arrows_style(layer: QgsVectorLayer) -> Dict[str, Any]:
+    """Style a drainage/stream polyline layer with Strahler-scaled downstream water-flow arrows."""
+    field_names = [f.name() for f in layer.fields()] if hasattr(layer, "fields") else []
+    order_field = next(
+        (
+            cand
+            for cand in ("ORDER", "order", "strahler", "stream_ord", "stream_order", "grid_code")
+            if cand in field_names
+        ),
+        None,
+    )
+    if order_field is not None:
+        tiers = [
+            (0.0, 1.5, "Order 1 — Headwater Rills", "#38bdf8", 0.42, 1.7, 13.0),
+            (1.5, 3.5, "Order 2–3 — Feeder Nalas", "#0284c7", 0.72, 2.2, 12.0),
+            (3.5, 5.5, "Order 4–5 — Sub-Basin Streams", "#1d4ed8", 1.08, 2.7, 11.0),
+            (5.5, 99.0, "Order 6+ — Major River Channel", "#1e3a8a", 1.48, 3.2, 10.0),
+        ]
+        ranges = []
+        for lo, hi, lbl, col, wid, arr_sz, iv in tiers:
+            sym = make_directional_arrow_line_symbol(
+                col, width_mm=wid, arrow_size_mm=arr_sz, interval_mm=iv, opacity=0.95
+            )
+            ranges.append(QgsRendererRange(lo, hi, sym, lbl))
+        layer.setRenderer(QgsGraduatedSymbolRenderer(order_field, ranges))
+        layer.triggerRepaint()
+        return {"order_field": order_field, "classes": len(ranges)}
+
+    # Fallback for any user polyline stream layer without a Strahler ORDER column
+    sym = make_directional_arrow_line_symbol("#0284c7", width_mm=0.80, arrow_size_mm=2.3, interval_mm=11.0)
+    if hasattr(layer, "renderer") and layer.renderer() is not None and hasattr(layer.renderer(), "setSymbol"):
+        layer.renderer().setSymbol(sym)
+    layer.triggerRepaint()
+    return {"order_field": None, "classes": 1}
 
 
 def apply_vector_field_aliases(
@@ -307,7 +394,7 @@ class StacLayerPostProcessor(QgsProcessingLayerPostProcessorInterface):
 
 
 class CategorizedLayerPostProcessor(QgsProcessingLayerPostProcessorInterface):
-    """Main-thread post-processor applying a clean categorized polygon renderer + CoRE Stack attribution."""
+    """Main-thread post-processor applying a clean categorized renderer (with optional flow arrows)."""
 
     def __init__(
         self,
@@ -316,12 +403,18 @@ class CategorizedLayerPostProcessor(QgsProcessingLayerPostProcessorInterface):
         category_colors: Dict[str, str],
         opacity: float = 0.72,
         extra_abstract: str = "",
+        directional_arrows: bool = False,
+        line_widths: Optional[Dict[str, float]] = None,
+        dashed_categories: Optional[Sequence[str]] = None,
     ):
         super().__init__()
         self._field = category_field
         self._colors = dict(category_colors)
         self._opacity = opacity
         self._abstract = extra_abstract
+        self._directional_arrows = directional_arrows
+        self._line_widths = dict(line_widths or {})
+        self._dashed = set(dashed_categories or ())
 
     def postProcessLayer(self, layer, context, feedback):
         try:
@@ -331,16 +424,29 @@ class CategorizedLayerPostProcessor(QgsProcessingLayerPostProcessorInterface):
             categories = []
             for cat_val, hex_col in self._colors.items():
                 if gtype == QgsWkbTypes.GeometryType.LineGeometry:
-                    sym = QgsLineSymbol.createSimple({"color": hex_col, "width": "1.1"})
+                    wid = float(self._line_widths.get(cat_val, 1.1))
+                    if self._directional_arrows:
+                        sym = make_directional_arrow_line_symbol(
+                            hex_col,
+                            width_mm=wid,
+                            arrow_size_mm=max(1.8, wid * 2.2),
+                            interval_mm=10.5,
+                            dashed=(cat_val in self._dashed),
+                            opacity=max(0.85, self._opacity),
+                        )
+                    else:
+                        sym = QgsLineSymbol.createSimple({"color": hex_col, "width": f"{wid:.2f}"})
+                        sym.setOpacity(self._opacity)
                 elif gtype == QgsWkbTypes.GeometryType.PointGeometry:
                     sym = QgsMarkerSymbol.createSimple(
                         {"color": hex_col, "outline_color": "#ffffff", "size": "3.6"}
                     )
+                    sym.setOpacity(self._opacity)
                 else:
                     sym = QgsFillSymbol.createSimple(
                         {"color": hex_col, "outline_color": "#1e293b", "outline_width": "0.35"}
                     )
-                sym.setOpacity(self._opacity)
+                    sym.setOpacity(self._opacity)
                 categories.append(QgsRendererCategory(cat_val, sym, str(cat_val)))
             if categories:
                 layer.setRenderer(QgsCategorizedSymbolRenderer(self._field, categories))

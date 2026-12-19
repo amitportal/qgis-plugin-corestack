@@ -4,7 +4,7 @@
   <img src="assets/brand/corestack_logo.svg" alt="CoRE Stack Logo" width="110" />
 </p>
 
-**CoRE Stack Explorer (`v0.3.1`)** is a zero-dependency PyQGIS plugin for **[CoRE Stack](https://core-stack.org/)** — built for NGOs, watershed planners, Gram Sabhas, researchers, and GIS practitioners to **discover, click-to-inspect, interpret, and analyze** CoRE Stack's open socio-ecological layers and Natural Resource Management (NRM) methodologies directly inside **QGIS 3.28+ and QGIS 4.x**.
+**CoRE Stack Explorer (`v0.3.2`)** is a zero-dependency PyQGIS plugin for **[CoRE Stack](https://core-stack.org/)** — built for NGOs, watershed planners, Gram Sabhas, researchers, and GIS practitioners to **discover, click-to-inspect, interpret, and analyze** CoRE Stack's open socio-ecological layers and Natural Resource Management (NRM) methodologies directly inside **QGIS 3.28+ and QGIS 4.x**.
 
 No local backend server, no cloned CoRE Stack repository, and no external `pip` packages are required — public catalogs, official `.qml` styles, and schemas are fetched transparently under the hood (with live STAC API auto-discovery and automatic mirror failover).
 
@@ -20,8 +20,8 @@ No local backend server, no cloned CoRE Stack repository, and no external `pip` 
 3. Search for **CoRE Stack Explorer** in the **All** tab and click **Install Plugin**.
 
 ### Option 2 — Direct 1-Click ZIP Download
-- **Latest Release ZIP:** [`qgis-corestack-0.3.1.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.3.1.zip)
-- In QGIS: **Plugins → Manage and Install Plugins… → Install from ZIP** → select `qgis-corestack-0.3.1.zip` → **Install Plugin**.
+- **Latest Release ZIP:** [`qgis-corestack-0.3.2.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.3.2.zip)
+- In QGIS: **Plugins → Manage and Install Plugins… → Install from ZIP** → select `qgis-corestack-0.3.2.zip` → **Install Plugin**.
 
 ### Illustrated Live Tutorial & Video Walkthrough
 - **Complete Step-by-Step Guide (with live Windows QGIS 4.2.3 screenshots & animated clips):** [docs/tutorial/TUTORIAL.md](docs/tutorial/TUTORIAL.md) (and standalone [docs/tutorial/TUTORIAL.html](docs/tutorial/TUTORIAL.html))
@@ -31,7 +31,7 @@ No local backend server, no cloned CoRE Stack repository, and no external `pip` 
 
 ---
 
-## Key Capabilities (`v0.3.1`)
+## Key Capabilities (`v0.3.2`)
 
 ### 1. Zero Duplicate Layers, Transparent Downloads & Scrollable Ergonomics
 - **Zero Duplicate Layers & Zero Redundant Downloads:** Live `[✓ On Map]` and `[● Cached]` badges prevent re-downloading cached layers or adding duplicate copies to your QGIS Layer Tree (with an explicit **Force reload** toggle when needed).
@@ -51,13 +51,17 @@ Click anywhere on the QGIS map canvas to inspect **exact pixel meaning & highlig
 ### 4. **Analyze & Plan** — Full QGIS Desktop + CoRE Stack Analytics
 - **Active Block Sync to Map View:** Always see which landscape your analytics target and snap to the block under the canvas center in one click.
 - **Watershed Stress & Opportunity Diagnostic:** Fast micro-watershed scoring across Groundwater Stress, Drought, Rainfed Single-Kharif Risk, SOGE, and Seasonal Waterbody Rejuvenation with 1-click canvas selection filters.
-- **Ridge-to-Valley Hydrological Network Tracer:** Traces upstream ridge catchments and downstream valley cascades, joining Point connectivity networks onto full MWS polygons plus directed flow-link arrows.
+- **Water Flow Visualization, Stream Arrows & Raindrop Simulator (Works in Any Region):**
+  - **1-Click Strahler Stream Flow Arrows:** Styles `Drainage Lines` (or any river/stream polyline layer) with progressive Strahler-scaled downstream arrowheads (`>`).
+  - **Drop a Raindrop Flow Tracer:** Click anywhere with **CoRE Stack Inspector** (or type `lat, lon`) to trace **Overland DEM Hillslope Runoff → Stream Channel → River Outlet**, all **Upstream Contributing Tributaries**, and an inline **Longitudinal Elevation Profile PNG chart**.
+  - **Regional DEM Terrain Surface Flow Simulator:** Runs $O(N \log N)$ D8 flow accumulation on CoRE Stack `dem_raster` or *any* loaded DEM raster anywhere to map **Hillslope Overland Flow arrows**, **Collector Nalas**, **Major Valley Flow Corridors**, and **Natural Ponding & Depression Sinks**.
+- **Ridge-to-Valley Hydrological Network Tracer:** Traces upstream ridge catchments and downstream valley cascades, joining Point connectivity networks onto full MWS polygons plus directional flow-link arrows.
 - **Interactive Indicator Explorer & 1-Click Choropleth:** Histogram PNG, Min/Median/Mean/Max stats, Top/Bottom-5 table, instant 5-class quantile choropleth styling, Top/Bottom 20% canvas selection, and native Attribute Table shortcut for *any* loaded vector layer.
 - **Custom Polygon / AOI Landscape Breakdown:** Exact hectare & `%` breakdown across all loaded rasters & vectors for any village, Gram Panchayat, or hand-drawn polygon.
 - **NRM Presets & Custom Multi-Layer Raster Suitability Mapper:** Built-in presets (*Check Dams*, *Percolation Tanks*, *Farm Ponds*, *Contour Trenches*) plus **Custom Multi-Layer Raster Rules** (intersecting any 1–2 rasters by class list or range).
 - **Native QGIS Temporal Animation, Gram Sabha A4 Print Map Layout & DPR Report Export:** Configure `QgsDateTimeRange` (2017–2026 agricultural years), generate an A4 Print Layout with the vectorized CoRE Stack logo and WGS84 metric scale bar, or export a combined HTML + CSV Watershed DPR Report.
 
-### 5. **9 Native QGIS Processing Toolbox Algorithms (`CoRE Stack`)**
+### 5. **10 Native QGIS Processing Toolbox Algorithms (`CoRE Stack`)**
 Chainable in QGIS Graphical Modeler & batch workflows:
 1. `corestack:fetch_stac_layers` — Load CoRE Stack Layers or Methodology Bundle
 2. `corestack:watershed_stress_diagnostic` — Watershed Stress & Opportunity Diagnostic
@@ -68,6 +72,7 @@ Chainable in QGIS Graphical Modeler & batch workflows:
 7. `corestack:batch_stac_dossier` — Sample CoRE Stack Layers at Points / Polygons
 8. `corestack:socio_env_stac_synthesis` — Socio-Environmental & Welfare Choropleth Synthesis
 9. `corestack:enrich_location_codes` — Enrich Vector Layer with Location Codes
+10. `corestack:simulate_water_flow` — Trace & Simulate Water Flow (Drainage Network & DEM Runoff)
 
 ---
 

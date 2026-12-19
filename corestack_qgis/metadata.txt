@@ -2,12 +2,12 @@
 name=CoRE Stack Explorer
 qgisMinimumVersion=3.28
 qgisMaximumVersion=4.99
-description=CoRE Stack Explorer for QGIS: live CoRE Stack Inspector (raster pixel + vector polygon/line/point meaning, JSON water budgets, charts & trajectories), zero-duplicate auto-styled layers, auto-updating live STAC discovery, Interactive Indicator Explorer & Choropleth Switcher, Watershed Stress Diagnostics, Ridge-to-Valley Catchment Tracing, AOI/CLART Zonal Breakdown, NRM & Custom Site Suitability, Temporal Animation, Print Map Layouts, and 9 Processing Toolbox algorithms.
-version=0.3.1
+description=CoRE Stack Explorer for QGIS: live CoRE Stack Inspector (raster pixel + vector polygon/line/point meaning, JSON water budgets, charts & trajectories), Water Flow Visualization (Strahler directional stream arrows, Raindrop hillslope-to-river tracing, elevation profiles & DEM surface runoff corridors), zero-duplicate auto-styled layers, auto-updating live STAC discovery, Interactive Indicator Explorer & Choropleth Switcher, Watershed Stress Diagnostics, Ridge-to-Valley Catchment Tracing, AOI/CLART Zonal Breakdown, NRM & Custom Site Suitability, Temporal Animation, Print Map Layouts, and 10 Processing Toolbox algorithms.
+version=0.3.2
 author=Amit Kumar
 email=k.a.m.i.t@protonmail.com
 
-about=Zero-dependency PyQGIS plugin for CoRE Stack (https://core-stack.org) built for QGIS 3.28+ (Qt5) and QGIS 4.x (Qt6) to visualize, click-to-inspect, interpret, and analyze India's open socio-ecological and watershed datasets directly in QGIS with no local backend server required. Automatically discovers newly published blocks and layers from CoRE Stack's live catalog (720+ tehsils and Pan-India themes), provides full universal support for future layers, eliminates duplicate layer loads with smart project reuse and readable disk caching, and shows full download manifests and a live Downloads and Cache Ledger. Includes the CoRE Stack Inspector map tool (exact polygon canvas highlighting, CLART/LULC/Terrain/Soil pixel meanings, multi-year trajectories, serialized-JSON annual and fortnightly hydrological budgets, Mission Antyodaya scorecards, and inline PNG trend charts), Watershed Stress and Opportunity Diagnostics, Ridge-to-Valley polygon and flow-link tracing, Interactive Indicator Explorer with histogram and 1-click choropleth re-coloring, Custom AOI landscape breakdown, NRM and Custom Multi-Layer Suitability mapping, Temporal Controller animation setup, Print-Ready Watershed Map Layouts with vectorized CoRE Stack branding, DPR HTML and CSV report export, and 9 QGIS Processing Toolbox algorithms.
+about=Zero-dependency PyQGIS plugin for CoRE Stack (https://core-stack.org) built for QGIS 3.28+ (Qt5) and QGIS 4.x (Qt6) to visualize, click-to-inspect, interpret, and analyze India's open socio-ecological and watershed datasets directly in QGIS with no local backend server required. Automatically discovers newly published blocks and layers from CoRE Stack's live catalog (680+ tehsils and Pan-India themes), provides full universal support for future layers, eliminates duplicate layer loads with smart project reuse and readable disk caching, and shows full download manifests and a live Downloads and Cache Ledger. Includes the CoRE Stack Inspector map tool (exact polygon canvas highlighting, CLART/LULC/Terrain/Soil pixel meanings, multi-year trajectories, serialized-JSON annual and fortnightly hydrological budgets, Mission Antyodaya scorecards, and inline PNG trend charts), multi-scale Water Flow Visualization (Strahler-ordered directional stream arrows, Raindrop hillslope-to-river flow tracing with upstream tributaries and longitudinal elevation profile charts, and D8 DEM surface flow direction arrows, valley runoff corridors, and natural ponding sinks working in any region), Watershed Stress and Opportunity Diagnostics, Ridge-to-Valley polygon and directional flow-link tracing, Interactive Indicator Explorer with histogram and 1-click choropleth re-coloring, Custom AOI landscape breakdown, NRM and Custom Multi-Layer Suitability mapping, Temporal Controller animation setup, Print-Ready Watershed Map Layouts with vectorized CoRE Stack branding, DPR HTML and CSV report export, and 10 QGIS Processing Toolbox algorithms.
 
 tracker=https://github.com/amitportal/qgis-plugin-corestack/issues
 repository=https://github.com/amitportal/qgis-plugin-corestack
@@ -20,7 +20,13 @@ icon=icons/icon.png
 experimental=False
 deprecated=False
 server=False
-changelog=0.3.1:
+changelog=0.3.2:
+  - Added multi-scale Water Flow Visualization and Hydrological Runoff Simulator working inside CoRE Stack blocks and in any region with any DEM or stream layer
+  - Added 1-click Strahler-ordered directional flow arrowheads on Drainage Lines and Ridge-to-Valley flow links
+  - Added Drop a Raindrop flow tracer (DEM overland hillslope descent seamlessly handing off to directed stream channel downstream path to outlet plus all upstream contributing tributaries and inline elevation profile chart) directly from CoRE Stack Inspector and Analyze & Plan
+  - Added D8 DEM Terrain Surface Flow Simulator mapping hillslope flow direction arrows, collector nalas, major valley runoff corridors, and natural ponding depression sinks
+  - Added 10th QGIS Processing Toolbox algorithm (corestack:simulate_water_flow) with directional arrowhead post-processing
+0.3.1:
   - Replaced urllib.request.urlopen with strict HTTP/HTTPS http.client transport enforcing scheme validation on initial requests and redirects (0 Bandit security issues)
   - Replaced assert statements and silent try/except/pass handlers with explicit RuntimeError/QgsProcessingException checks and structured debug logging
   - Resolved all 38 plugins.qgis.org Qt6 compatibility findings using scoped PyQGIS enums (GeometryType, Type, IdentifyFormat, LayoutUnit, DistanceUnit, SourceType) and QDialog.exec()

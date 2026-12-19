@@ -59,6 +59,7 @@ from ..core import (
     get_methodology_bundle,
     infer_corestack_layer_key,
     match_bundle_to_block_series,
+    parse_coordinate,
     resolve_field_alias,
     resolve_location_code,
     resolve_stacd_lineage,
@@ -74,12 +75,19 @@ from ..qgis_integrations import (
     create_categorized_memory_layer,
     create_watershed_print_layout,
     explore_vector_indicator_qgis,
+    find_best_loaded_dem_layer,
+    find_best_loaded_drainage_layer,
     render_aoi_breakdown_html,
     render_indicator_explorer_html,
+    render_surface_flow_simulation_html,
+    render_water_flow_trace_html,
     run_custom_suitability_layer_qgis,
     run_nrm_suitability_layer_qgis,
+    run_raindrop_and_stream_flow_trace_qgis,
+    run_terrain_surface_flow_simulation_qgis,
     select_indicator_extremes_qgis,
 )
+from ..styling import apply_drainage_flow_arrows_style
 from ..qt_compat import (
     CHECKED,
     EXTENDED_SELECTION,
@@ -456,7 +464,10 @@ class CoreStackDockWidget(QDockWidget):
         self.zoom_feature_btn = QPushButton("Zoom to Feature", inner)
         self.zoom_feature_btn.setEnabled(False)
         self.zoom_feature_btn.clicked.connect(self._on_zoom_inspected_feature)
-        self.trace_from_inspector_btn = QPushButton("Trace Flow", inner)
+        self.trace_from_inspector_btn = QPushButton("Trace Water Flow", inner)
+        self.trace_from_inspector_btn.setToolTip(
+            "Trace how water flows from this clicked point (overland hillslope -> stream -> river outlet + upstream tributaries)"
+        )
         self.trace_from_inspector_btn.setEnabled(False)
         self.trace_from_inspector_btn.clicked.connect(self._on_trace_from_inspector)
         feat_row.addWidget(self.select_in_qgis_btn)
@@ -561,17 +572,41 @@ class CoreStackDockWidget(QDockWidget):
         sl.addLayout(filter_row)
         lay.addWidget(stress_box)
 
-        # 2. Ridge-to-Valley Hydrological Network Tracer (Polygons + Flow Arrows!)
-        net_box = QGroupBox("2. Ridge-to-Valley Watershed Network Tracer", top_inner)
+        # 2. Water Flow Visualization, Stream Arrows & Raindrop Simulator
+        net_box = QGroupBox("2. Water Flow, Stream Arrows && Raindrop Simulator", top_inner)
         nl_v = QVBoxLayout(net_box)
         nl = QHBoxLayout()
         self.trace_uid_input = QLineEdit(net_box)
-        self.trace_uid_input.setPlaceholderText("MWS UID (click a watershed with Inspector to auto-fill)")
+        self.trace_uid_input.setPlaceholderText("Click map with Inspector — or enter 'lat, lon' or MWS UID")
         self.trace_network_btn = QPushButton("Trace Flow", net_box)
-        self.trace_network_btn.clicked.connect(self._on_trace_watershed_network)
+        self.trace_network_btn.setToolTip(
+            "Drop a raindrop at clicked/entered lat,lon (overland DEM + stream network + tributaries) or trace an MWS UID"
+        )
+        self.trace_network_btn.clicked.connect(self._on_trace_water_flow)
         nl.addWidget(self.trace_uid_input, 1)
         nl.addWidget(self.trace_network_btn)
         nl_v.addLayout(nl)
+
+        flow_btns = QHBoxLayout()
+        self.stream_arrows_btn = QPushButton("Stream Arrows", net_box)
+        self.stream_arrows_btn.setToolTip(
+            "Load or style Drainage Lines with Strahler-ordered directional flow arrowheads (>)"
+        )
+        self.stream_arrows_btn.clicked.connect(self._on_style_stream_flow_arrows)
+        self.terrain_flow_btn = QPushButton("Terrain Flow (DEM)", net_box)
+        self.terrain_flow_btn.setToolTip(
+            "Simulate D8 hillslope flow arrows, valley runoff corridors & ponding sinks from any loaded or CoRE Stack DEM"
+        )
+        self.terrain_flow_btn.clicked.connect(self._on_simulate_terrain_flow)
+        self.mws_network_btn = QPushButton("MWS Catchments", net_box)
+        self.mws_network_btn.setToolTip(
+            "Trace upstream ridge and downstream valley Micro-Watershed polygons & directed flow links"
+        )
+        self.mws_network_btn.clicked.connect(self._on_trace_watershed_network)
+        flow_btns.addWidget(self.stream_arrows_btn)
+        flow_btns.addWidget(self.terrain_flow_btn)
+        flow_btns.addWidget(self.mws_network_btn)
+        nl_v.addLayout(flow_btns)
         lay.addWidget(net_box)
 
         # 3. Interactive Layer & Indicator Explorer (Unlock ANY layer — including brand-new STAC layers!)
@@ -886,9 +921,11 @@ class CoreStackDockWidget(QDockWidget):
         has_vec = len(vhits) > 0
         self.select_in_qgis_btn.setEnabled(has_vec)
         self.zoom_feature_btn.setEnabled(has_vec)
-        self.trace_from_inspector_btn.setEnabled(bool(res.get("mws_uid")))
+        self.trace_from_inspector_btn.setEnabled(True)
         if res.get("mws_uid"):
-            self.trace_uid_input.setText(str(res["mws_uid"]))
+            self.trace_uid_input.setText(f"{lat:.5f}, {lon:.5f} | {res['mws_uid']}")
+        else:
+            self.trace_uid_input.setText(f"{lat:.5f}, {lon:.5f}")
 
         if has_vec:
             chosen = vhits[default_idx]
@@ -920,10 +957,17 @@ class CoreStackDockWidget(QDockWidget):
             self._plugin.zoom_to_qgs_geometry(vh["geometry"], vh.get("layer_crs"))
 
     def _on_trace_from_inspector(self):
-        if self._last_inspect_result and self._last_inspect_result.get("mws_uid"):
-            self.trace_uid_input.setText(str(self._last_inspect_result["mws_uid"]))
-            self.tabs.setCurrentIndex(2)
-            self._on_trace_watershed_network()
+        if not self._last_inspect_result:
+            return
+        lat = self._last_inspect_result.get("lat")
+        lon = self._last_inspect_result.get("lon")
+        uid = self._last_inspect_result.get("mws_uid")
+        if lat is not None and lon is not None:
+            self.trace_uid_input.setText(f"{lat:.5f}, {lon:.5f}" + (f" | {uid}" if uid else ""))
+        elif uid:
+            self.trace_uid_input.setText(str(uid))
+        self.tabs.setCurrentIndex(2)
+        self._on_trace_water_flow()
 
     def _on_load_core_layers_here(self):
         blk = (self._last_inspect_result or {}).get("enclosing_block")
@@ -1264,9 +1308,266 @@ class CoreStackDockWidget(QDockWidget):
         lyr.selectByIds(ids)
         self.status_label.setText(f"Selected {len(ids)} micro-watershed(s) matching '{mode}' on canvas.")
 
+    def _parse_trace_input(self) -> Tuple[Optional[Tuple[float, float]], str]:
+        """Parse trace input accepting 'lat, lon', 'lat, lon | MWS_UID', or plain 'MWS_UID'."""
+        raw = self.trace_uid_input.text().strip()
+        if not raw:
+            if self._last_inspect_result:
+                lat = self._last_inspect_result.get("lat")
+                lon = self._last_inspect_result.get("lon")
+                uid = str(self._last_inspect_result.get("mws_uid") or "").strip()
+                pt = (float(lat), float(lon)) if (lat is not None and lon is not None) else None
+                return pt, uid
+            return None, ""
+        uid_part = ""
+        coord_part = raw
+        if "|" in raw:
+            coord_part, uid_part = [p.strip() for p in raw.split("|", 1)]
+        parsed = parse_coordinate(coord_part)
+        if parsed is not None:
+            return (float(parsed[0]), float(parsed[1])), uid_part
+        return None, raw
+
+    def _on_style_stream_flow_arrows(self):
+        """Style loaded Drainage Lines with Strahler directional flow arrows, or fetch active block drainage."""
+        existing = find_best_loaded_drainage_layer()
+        if existing is not None:
+            res = apply_drainage_flow_arrows_style(existing)
+            self._plugin._reveal_layer_in_tree(existing)
+            ofld = res.get("order_field") or "single-tier"
+            self.analysis_browser.setHtml(
+                f"<h3 style='margin:0 0 4px 0;color:#0f4c5c;'>Directional Water Flow Arrows Applied</h3>"
+                f"<p style='font-size:11px;'>Styled <b>{html_lib.escape(existing.name())}</b> with "
+                f"downstream-pointing flow arrowheads ({html_lib.escape(str(ofld))}, {res['classes']} tier(s)):<br/>"
+                "Sky-blue = Order 1 headwater rills · Ocean-blue = Order 2–3 feeder nalas · "
+                "Royal-blue = Order 4–5 sub-basin streams · Deep-navy = Order 6+ major channels.</p>"
+            )
+            self.status_label.setText(f"Applied directional water-flow arrows to '{existing.name()}'.")
+            return
+
+        blk = self._active_block or (self._last_inspect_result or {}).get("enclosing_block")
+        if not blk:
+            self.status_label.setText(
+                "Load any drainage/river polyline layer or select a CoRE Stack block to show Stream Flow Arrows."
+            )
+            return
+
+        scope_id = f"{blk['state']}/{blk['district']}/{blk['block']}"
+
+        def _worker(emit_prog):
+            emit_prog(1, 2, f"Fetching Drainage Lines for {blk['block'].title()}...")
+            _, series = self._plugin.stac_client.fetch_block_collection(
+                blk["collection_url"],
+                state=blk["state"],
+                district=blk["district"],
+                block=blk["block"],
+                api_collection_id=blk.get("api_collection_id", ""),
+                metadata_registry=self._plugin.metadata_registry,
+            )
+            ser = next((s for s in series if s.layer_key == "drainage_lines_vector"), None)
+            if ser is None:
+                raise ValueError(f"Drainage Lines layer is not published yet for {blk['block']}.")
+            item = self._plugin.stac_client.fetch_item(ser.latest_item().href)
+            emit_prog(2, 2, "Caching Drainage Lines and applying flow arrows...")
+            path = self._plugin.stac_client.download_item_data(
+                item, layer_key="drainage_lines_vector", scope=scope_id
+            )
+            return item, path, ser
+
+        def _done(res_tuple):
+            item, path, ser = res_tuple
+            out = self._plugin.add_prepared_stac_layer(
+                item=item,
+                data_path=path,
+                qml_path=None,
+                layer_key="drainage_lines_vector",
+                theme=ser.theme,
+                group_label=f"{blk['block'].replace('_', ' ').title()} — Water Flow",
+                scope_id=scope_id,
+            )
+            lyr = out.get("layer")
+            if lyr is not None:
+                st = apply_drainage_flow_arrows_style(lyr)
+                self.refresh_layer_dependent_combos()
+                self._refresh_layer_list_widget()
+                self.analysis_browser.setHtml(
+                    f"<h3 style='margin:0 0 4px 0;color:#0f4c5c;'>Stream Water Flow Arrows — {html_lib.escape(blk['block'].title())}</h3>"
+                    f"<p style='font-size:11px;'>Loaded <b>{html_lib.escape(lyr.name())}</b> styled with "
+                    f"{st['classes']}-tier Strahler directional arrowheads pointing downstream.</p>"
+                )
+                self.status_label.setText(f"Loaded Drainage Lines with directional water-flow arrows for {blk['block'].title()}.")
+
+        self._run_async(f"Loading Drainage Lines with flow arrows for {blk['block'].title()}...", _worker, _done, takes_progress=True)
+
+    def _on_trace_water_flow(self):
+        """Drop a raindrop & trace overland DEM + stream channel flow + upstream tributaries at any point."""
+        coord, uid = self._parse_trace_input()
+        if coord is None:
+            if uid:
+                self._on_trace_watershed_network()
+                return
+            self.status_label.setText("Click anywhere on the map with CoRE Stack Inspector (or type 'lat, lon') first.")
+            return
+
+        lat, lon = coord
+        dem_lyr = find_best_loaded_dem_layer()
+        drain_lyr = find_best_loaded_drainage_layer()
+        blk = (self._last_inspect_result or {}).get("enclosing_block") or self._active_block
+        scope_id = f"{blk['state']}/{blk['district']}/{blk['block']}" if blk else "custom_region"
+
+        # Fast path: user already has DEM and/or Drainage loaded (works in ANY region on Earth!)
+        if dem_lyr is not None or drain_lyr is not None or blk is None:
+            if dem_lyr is None and drain_lyr is None:
+                self.status_label.setText(
+                    "Load any DEM raster or Drainage/River line layer (or select a CoRE Stack block) to trace water flow."
+                )
+                return
+            try:
+                info = run_raindrop_and_stream_flow_trace_qgis(
+                    lat, lon, dem_layer=dem_lyr, scope_id=scope_id
+                )
+                self.refresh_layer_dependent_combos()
+                self.analysis_browser.setHtml(render_water_flow_trace_html(info))
+                self.status_label.setText(
+                    f"Traced {info['total_flow_km']:.2f} km downstream flow & {info['upstream_tributary_count']} upstream tributaries."
+                )
+            except Exception as exc:
+                self.status_label.setText(f"Water flow trace error: {exc}")
+            return
+
+        # Transparently fetch/reuse cached Drainage Lines + DEM for the enclosing CoRE Stack block
+        def _worker(emit_prog):
+            emit_prog(1, 3, f"Preparing Drainage Lines & DEM for {blk['block'].title()}...")
+            _, series = self._plugin.stac_client.fetch_block_collection(
+                blk["collection_url"],
+                state=blk["state"],
+                district=blk["district"],
+                block=blk["block"],
+                api_collection_id=blk.get("api_collection_id", ""),
+                metadata_registry=self._plugin.metadata_registry,
+            )
+            by_key = {s.layer_key: s for s in series}
+            drain_fc = None
+            dem_item = None
+            dem_path = None
+            if "drainage_lines_vector" in by_key:
+                emit_prog(2, 3, "Loading Drainage Lines stream graph...")
+                d_item = self._plugin.stac_client.fetch_item(by_key["drainage_lines_vector"].latest_item().href)
+                if d_item.is_direct_loadable:
+                    d_path = self._plugin.stac_client.download_item_data(
+                        d_item, layer_key="drainage_lines_vector", scope=scope_id
+                    )
+                    drain_fc = json.loads(d_path.read_text(encoding="utf-8", errors="replace"))
+            if "dem_raster" in by_key:
+                emit_prog(3, 3, "Loading 30m DEM for overland hillslope runoff & elevation profile...")
+                r_item = self._plugin.stac_client.fetch_item(by_key["dem_raster"].latest_item().href)
+                if r_item.is_direct_loadable:
+                    dem_path = self._plugin.stac_client.download_item_data(
+                        r_item, layer_key="dem_raster", scope=scope_id
+                    )
+                    dem_item = r_item
+            return drain_fc, dem_item, dem_path
+
+        def _done(res_tuple):
+            drain_fc, dem_item, dem_path = res_tuple
+            local_dem = find_best_loaded_dem_layer()
+            if local_dem is None and dem_path is not None:
+                local_dem = QgsRasterLayer(str(dem_path), f"DEM ({blk['block'].title()})", "gdal")
+                if not local_dem.isValid():
+                    local_dem = None
+            try:
+                info = run_raindrop_and_stream_flow_trace_qgis(
+                    lat, lon, drainage_fc=drain_fc, dem_layer=local_dem, scope_id=scope_id
+                )
+                self.refresh_layer_dependent_combos()
+                self._refresh_layer_list_widget()
+                self.analysis_browser.setHtml(render_water_flow_trace_html(info))
+                self.status_label.setText(
+                    f"Traced {info['total_flow_km']:.2f} km water flow & {info['upstream_tributary_count']} upstream tributaries."
+                )
+            except Exception as exc:
+                self.status_label.setText(f"Water flow trace error: {exc}")
+
+        self._run_async(f"Tracing water flow from ({lat:.4f}, {lon:.4f})...", _worker, _done, takes_progress=True)
+
+    def _on_simulate_terrain_flow(self):
+        """Simulate regional D8 surface flow direction arrows, valley runoff corridors, and ponding sinks."""
+        dem_lyr = find_best_loaded_dem_layer()
+        blk = self._active_block or (self._last_inspect_result or {}).get("enclosing_block")
+        scope_id = f"{blk['state']}/{blk['district']}/{blk['block']}" if blk else "custom_dem"
+
+        def _run_sim(target_dem: QgsRasterLayer):
+            ext = self._plugin.canvas_extent_wgs84()
+            if ext is None or (ext[2] - ext[0]) <= 1e-4 or (ext[3] - ext[1]) <= 1e-4:
+                d_ext = target_dem.extent()
+                rect = d_ext
+            else:
+                rect = QgsRectangle(ext[0], ext[1], ext[2], ext[3])
+                # Intersect canvas view with DEM extent so off-DEM margins don't waste grid cells
+                d_ext = target_dem.extent()
+                if blk and blk.get("bbox"):
+                    b = blk["bbox"]
+                    rect = QgsRectangle(b[0], b[1], b[2], b[3])
+                elif hasattr(rect, "intersect"):
+                    inter = rect.intersect(d_ext)
+                    if inter is not None and not inter.isEmpty():
+                        rect = inter
+            info = run_terrain_surface_flow_simulation_qgis(target_dem, rect, grid_dim=110, scope_id=scope_id)
+            self.refresh_layer_dependent_combos()
+            self.analysis_browser.setHtml(render_surface_flow_simulation_html(info))
+            s = info["summary"]
+            self.status_label.setText(
+                f"Simulated terrain water flow ({s['hillslope_arrows']} arrows, {s['valley_corridor_cells']} valley cells, {s['sink_count']} sinks)."
+            )
+
+        if dem_lyr is not None:
+            try:
+                _run_sim(dem_lyr)
+            except Exception as exc:
+                self.status_label.setText(f"Terrain flow simulation error: {exc}")
+            return
+
+        if not blk:
+            self.status_label.setText(
+                "Load any DEM GeoTIFF raster in QGIS (works in any region) or select a CoRE Stack block first."
+            )
+            return
+
+        def _worker(emit_prog):
+            emit_prog(1, 2, f"Fetching 30m DEM for {blk['block'].title()}...")
+            _, series = self._plugin.stac_client.fetch_block_collection(
+                blk["collection_url"],
+                state=blk["state"],
+                district=blk["district"],
+                block=blk["block"],
+                api_collection_id=blk.get("api_collection_id", ""),
+                metadata_registry=self._plugin.metadata_registry,
+            )
+            dem_ser = next((s for s in series if s.layer_key == "dem_raster"), None)
+            if dem_ser is None:
+                raise ValueError(f"DEM raster is not published yet for {blk['block']}.")
+            item = self._plugin.stac_client.fetch_item(dem_ser.latest_item().href)
+            emit_prog(2, 2, "Caching DEM raster & simulating surface flow...")
+            path = self._plugin.stac_client.download_item_data(item, layer_key="dem_raster", scope=scope_id)
+            return item, path
+
+        def _done(res_tuple):
+            _, path = res_tuple
+            tmp_dem = QgsRasterLayer(str(path), f"DEM ({blk['block'].title()})", "gdal")
+            if not tmp_dem.isValid():
+                self.status_label.setText("Downloaded DEM raster could not be read by GDAL.")
+                return
+            try:
+                _run_sim(tmp_dem)
+                self._refresh_layer_list_widget()
+            except Exception as exc:
+                self.status_label.setText(f"Terrain flow simulation error: {exc}")
+
+        self._run_async(f"Simulating terrain water flow for {blk['block'].title()}...", _worker, _done, takes_progress=True)
+
     def _on_trace_watershed_network(self):
         blk = self._active_block or (self._last_inspect_result or {}).get("enclosing_block")
-        seed = self.trace_uid_input.text().strip()
+        _, seed = self._parse_trace_input()
         if not seed:
             self.status_label.setText("Click a Micro-Watershed with Inspector or enter an MWS UID first.")
             return
@@ -1353,6 +1654,11 @@ class CoreStackDockWidget(QDockWidget):
                     group_name="Ridge-to-Valley Network",
                     analytic_id=f"trace_lines:{scope_id}",
                     replace_existing=True,
+                    directional_arrows=True,
+                    line_widths={
+                        "Upstream Flow (Ridge -> Site)": 1.05,
+                        "Downstream Flow (Site -> Valley)": 1.20,
+                    },
                 )
             self.refresh_layer_dependent_combos()
             geom_note = "full MWS polygons + flow links" if traced.get("has_polygon_geometries") else "centroid nodes + flow links"

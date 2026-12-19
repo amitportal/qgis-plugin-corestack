@@ -4,7 +4,7 @@
   <img src="../../assets/brand/corestack_logo.svg" alt="CoRE Stack Logo" width="96" />
 </p>
 
-**CoRE Stack Explorer (`v0.3.1`)** brings India's open socio-ecological, hydrological, and watershed planning datasets from [CoRE Stack](https://core-stack.org/) directly into **QGIS 3.28+ and QGIS 4.x** — with zero local backend required, official CoRE Stack `.qml` styling, zero duplicate layers or redundant downloads, an interactive **CoRE Stack Inspector**, built-in watershed planning analytics, and automatic support for newly published STAC layers.
+**CoRE Stack Explorer (`v0.3.2`)** brings India's open socio-ecological, hydrological, and watershed planning datasets from [CoRE Stack](https://core-stack.org/) directly into **QGIS 3.28+ and QGIS 4.x** — with zero local backend required, official CoRE Stack `.qml` styling, zero duplicate layers or redundant downloads, an interactive **CoRE Stack Inspector**, built-in watershed planning analytics, and automatic support for newly published STAC layers.
 
 All screenshots and animated walkthrough clips below were captured live on **QGIS 4.2.3 (Windows)** using real open datasets for **Masalia Block, Dumka District, Jharkhand**.
 
@@ -12,7 +12,7 @@ All screenshots and animated walkthrough clips below were captured live on **QGI
 
 ## Quick Links
 
-- **Direct Plugin Download (`.zip`):** [`qgis-corestack-0.3.1.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.3.1.zip)
+- **Direct Plugin Download (`.zip`):** [`qgis-corestack-0.3.2.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.3.2.zip)
 - **Auto-Updating QGIS Plugin Repository URL:** `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml`
 - **Source Repository & Issue Tracker:** [amitportal/qgis-plugin-corestack](https://github.com/amitportal/qgis-plugin-corestack)
 - **License:** GNU AGPL-3.0-or-later (Author: Amit Kumar, `k.a.m.i.t@protonmail.com`) · Datasets: CC-BY-4.0 / CC-BY-SA-4.0
@@ -29,7 +29,7 @@ All screenshots and animated walkthrough clips below were captured live on **QGI
 3. Switch to the **All** tab, search for **CoRE Stack Explorer**, and click **Install Plugin**. Future releases will appear automatically inside QGIS Plugin Manager.
 
 ### Option B — Direct 1-Click ZIP Install
-1. Download [`qgis-corestack-0.3.1.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.3.1.zip).
+1. Download [`qgis-corestack-0.3.2.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.3.2.zip).
 2. In QGIS, open **Plugins → Manage and Install Plugins… → Install from ZIP**, choose the downloaded file, and click **Install Plugin**.
 
 Once installed, two icons appear on your QGIS toolbar:
@@ -83,10 +83,14 @@ Click **Score All Micro-Watersheds** to evaluate every micro-watershed in the ac
 
 ![Step 4 — Watershed Stress & Opportunity Diagnostic](media/04_watershed_stress_diagnostic.png)
 
-### 4.2 Ridge-to-Valley Hydrological Network Tracer
-Click any watershed with the Inspector (or click **Trace Flow** right from the Inspector tab) to auto-fill its `UID`, then trace its complete hydrological neighborhood:
-- **Upstream Catchments (Ridge — blue polygons):** Where soil & moisture conservation and recharge interventions should start first.
-- **Downstream Cascade (Valley — teal polygons) + Directed Flow Links:** Downstream communities benefiting from upstream interventions.
+### 4.2 Water Flow Visualization, Stream Arrows, Raindrop Simulator & Ridge-to-Valley Tracing
+Card 2 (**Water Flow, Stream Arrows & Raindrop Simulator**) makes it effortless to see **how water actually flows — or would flow overland — in any region**:
+- **Stream Arrows:** Loads or styles CoRE Stack `Drainage Lines` (or any loaded stream/river polyline layer) with 4-tier Strahler-ordered downstream arrowheads (`>`), from Order 1 headwater rills (sky-blue) to Order 6+ major river channels (deep-navy).
+- **Drop a Raindrop (`Trace Flow` / `Trace Water Flow` in Inspector):** Click anywhere on the map to trace **Overland Hillslope Runoff** (amber dashed arrows descending the DEM) seamlessly into the directed stream network (**Downstream Flow Path to Outlet** in cobalt blue + **Upstream Contributing Tributaries** in sky blue), complete with a **Longitudinal Elevation Profile PNG chart** and NRM intervention guidance.
+- **Terrain Flow (DEM):** Simulates D8 surface runoff across any loaded DEM raster (or auto-fetched CoRE Stack `dem_raster`), rendering **Hillslope Overland Flow arrows**, **Collector Nalas**, **Major Valley Flow Corridors**, and **Natural Ponding & Depression Sinks** — even in regions outside CoRE Stack blocks!
+- **MWS Catchments (Ridge-to-Valley):** Traces complete upstream ridge micro-watershed polygons (blue) and downstream valley cascades (teal) joined onto full MWS polygons with directional flow links.
+
+![Water Flow Visualization — Strahler Stream Arrows, Raindrop Trace, Elevation Profile & DEM Runoff Corridors](media/10_water_flow_arrows_and_raindrop_trace.png)
 
 ![Step 5 — Ridge-to-Valley Hydrological Network Tracer](media/05_ridge_to_valley_network.png)
 

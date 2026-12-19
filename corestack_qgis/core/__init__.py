@@ -130,6 +130,14 @@ from .vector_ops import (
     point_in_geometry,
     synthesize_socio_env_rollup,
 )
+from .water_flow import (
+    haversine_km,
+    polyline_length_km,
+    sample_flow_elevation_profile,
+    simulate_dem_surface_flow_field,
+    trace_dem_raindrop_path,
+    trace_drainage_stream_network,
+)
 
 __all__ = [
     "NRM_SUITABILITY_PRESETS",
@@ -242,4 +250,10 @@ __all__ = [
     "merge_and_deduplicate_mws_collections",
     "point_in_geometry",
     "synthesize_socio_env_rollup",
+    "haversine_km",
+    "polyline_length_km",
+    "sample_flow_elevation_profile",
+    "simulate_dem_surface_flow_field",
+    "trace_dem_raindrop_path",
+    "trace_drainage_stream_network",
 ]

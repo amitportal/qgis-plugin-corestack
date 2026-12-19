@@ -1,4 +1,4 @@
-"""QgsProcessingProvider registering 9 CoRE Stack socio-ecological & watershed Processing algorithms."""
+"""QgsProcessingProvider registering 10 CoRE Stack socio-ecological & watershed Processing algorithms."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from .algorithms import (
     MergeDedupMwsAlgorithm,
     NrmSiteSuitabilityAlgorithm,
     ShrugSocioEnvSynthesisAlgorithm,
+    SimulateWaterFlowAlgorithm,
     TraceWatershedNetworkAlgorithm,
     WatershedStressDiagnosticAlgorithm,
 )
@@ -44,3 +45,4 @@ class CoreStackProcessingProvider(QgsProcessingProvider):
         self.addAlgorithm(BatchStacDossierAlgorithm())
         self.addAlgorithm(ShrugSocioEnvSynthesisAlgorithm())
         self.addAlgorithm(EnrichLocationCodesAlgorithm())
+        self.addAlgorithm(SimulateWaterFlowAlgorithm())

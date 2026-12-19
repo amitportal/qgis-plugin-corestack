@@ -1,4 +1,4 @@
-"""Nine zero-dependency QGIS Processing Toolbox algorithms for CoRE Stack Explorer.
+"""Ten zero-dependency QGIS Processing Toolbox algorithms for CoRE Stack Explorer.
 
 Algorithms:
   1. corestack:fetch_stac_layers            — Load CoRE Stack Layers or Methodology Bundle
@@ -10,6 +10,7 @@ Algorithms:
   7. corestack:batch_stac_dossier           — Sample CoRE Stack Layers at Points / Polygons
   8. corestack:socio_env_stac_synthesis     — Socio-Environmental & Welfare Choropleth Synthesis
   9. corestack:enrich_location_codes        — Enrich Vector Layer with Location Codes
+ 10. corestack:simulate_water_flow          — Trace & Simulate Water Flow (Drainage Network & DEM Runoff)
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from qgis.core import (
     QgsProcessingParameterFeatureSink,
     QgsProcessingParameterFeatureSource,
     QgsProcessingParameterNumber,
+    QgsProcessingParameterRasterLayer,
     QgsProcessingParameterString,
     QgsProcessingParameterVectorLayer,
     QgsProject,
@@ -62,8 +64,12 @@ from ..core import (
     load_stac_metadata_registry,
     match_bundle_to_block_series,
     merge_and_deduplicate_mws_collections,
+    parse_coordinate,
     search_stac_index,
+    simulate_dem_surface_flow_field,
     synthesize_socio_env_rollup,
+    trace_dem_raindrop_path,
+    trace_drainage_stream_network,
     trace_mws_hydrological_network,
 )
 from ..core.vector_ops import extract_mws_uid, find_containing_feature
@@ -1627,3 +1633,275 @@ class EnrichLocationCodesAlgorithm(QgsProcessingAlgorithm):
             sink.addFeature(out_feat)
             feedback.setProgress(int((idx + 1) * 100 / total))
         return {self.OUTPUT: dest_id}
+
+
+# ---------------------------------------------------------------------------
+# 10. Trace & Simulate Water Flow (Drainage Network & DEM Surface Runoff)
+# ---------------------------------------------------------------------------
+
+class SimulateWaterFlowAlgorithm(QgsProcessingAlgorithm):
+    """Trace raindrop/stream water flow from a point or simulate regional DEM surface flow arrows."""
+
+    DEM_LAYER = "DEM_LAYER"
+    DRAINAGE_LAYER = "DRAINAGE_LAYER"
+    START_POINT = "START_POINT"
+    BLOCK_QUERY = "BLOCK_QUERY"
+    GRID_DIM = "GRID_DIM"
+    STAC_ROOT_URL = "STAC_ROOT_URL"
+    OUTPUT = "OUTPUT"
+
+    def __init__(self):
+        super().__init__()
+        self._post_processor: Optional[CategorizedLayerPostProcessor] = None
+
+    def name(self) -> str:
+        return "simulate_water_flow"
+
+    def displayName(self) -> str:
+        return "Trace & Simulate Water Flow (Drainage Network & DEM Runoff)"
+
+    def group(self) -> str:
+        return "Watershed Analysis & NRM Planning"
+
+    def groupId(self) -> str:
+        return "watershed_analysis"
+
+    def shortHelpString(self) -> str:
+        return (
+            "Visualizes how water flows across any region with directional flow arrows. "
+            "Supply START_POINT ('lat, lon') to trace overland DEM hillslope runoff, downstream "
+            "stream channels to the river outlet, and all upstream contributing tributaries; "
+            "leave START_POINT blank to simulate regional D8 surface flow direction arrows and "
+            "valley runoff corridors across the DEM extent."
+        )
+
+    def createInstance(self):
+        return SimulateWaterFlowAlgorithm()
+
+    def initAlgorithm(self, config=None):
+        self.addParameter(
+            QgsProcessingParameterRasterLayer(
+                self.DEM_LAYER,
+                "DEM Elevation Raster (optional — works in any region; leave blank to fetch by Block)",
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterFeatureSource(
+                self.DRAINAGE_LAYER,
+                "Drainage / Stream Line Layer (optional — leave blank to fetch by Block)",
+                [QgsProcessing.SourceType.TypeVectorLine],
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterString(
+                self.START_POINT,
+                "Raindrop Start Point ('lat, lon' — leave blank to simulate full-region DEM surface flow)",
+                defaultValue="",
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterString(
+                self.BLOCK_QUERY,
+                "Tehsil/Block Query (used if DEM/Drainage layers are not supplied)",
+                defaultValue="Masalia, Dumka",
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterNumber(
+                self.GRID_DIM,
+                "DEM simulation grid resolution (cells along longer axis)",
+                type=QgsProcessingParameterNumber.Type.Integer,
+                defaultValue=100,
+                minValue=24,
+                maxValue=240,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterString(
+                self.STAC_ROOT_URL,
+                "Catalog Root URL (optional override)",
+                defaultValue=DEFAULT_STAC_ROOT_URL,
+                optional=True,
+            )
+        )
+        self.addParameter(
+            QgsProcessingParameterFeatureSink(
+                self.OUTPUT,
+                "Water Flow Paths & Corridors",
+                QgsProcessing.SourceType.TypeVectorLine,
+            )
+        )
+
+    def processAlgorithm(self, parameters, context, feedback):
+        dem_layer = (
+            self.parameterAsRasterLayer(parameters, self.DEM_LAYER, context)
+            if hasattr(self, "parameterAsRasterLayer")
+            else parameters.get(self.DEM_LAYER)
+        )
+        drain_source = self.parameterAsSource(parameters, self.DRAINAGE_LAYER, context)
+        start_raw = (self.parameterAsString(parameters, self.START_POINT, context) or "").strip()
+        block_q = (self.parameterAsString(parameters, self.BLOCK_QUERY, context) or "").strip()
+        grid_dim = int(self.parameterAsInt(parameters, self.GRID_DIM, context)) or 100
+        stac_root = (self.parameterAsString(parameters, self.STAC_ROOT_URL, context) or DEFAULT_STAC_ROOT_URL).strip()
+
+        drain_features: List[Dict[str, Any]] = []
+        if drain_source is not None:
+            field_names = [f.name() for f in drain_source.fields()]
+            wgs84 = QgsCoordinateReferenceSystem("EPSG:4326")
+            xform = (
+                QgsCoordinateTransform(drain_source.sourceCrs(), wgs84, context.transformContext())
+                if drain_source.sourceCrs().isValid() and drain_source.sourceCrs().authid() != "EPSG:4326"
+                else None
+            )
+            for feat in drain_source.getFeatures():
+                g = QgsGeometry(feat.geometry())
+                if g.isEmpty():
+                    continue
+                if xform is not None and hasattr(g, "transform"):
+                    g.transform(xform)
+                gdict = _qgs_geometry_to_geojson(g)
+                if gdict is None:
+                    continue
+                attrs = list(feat.attributes())
+                props = {field_names[i]: attrs[i] for i in range(min(len(field_names), len(attrs)))}
+                drain_features.append({"type": "Feature", "properties": props, "geometry": gdict})
+
+        if dem_layer is None and not drain_features:
+            if not block_q:
+                raise QgsProcessingException("Provide a DEM layer, a Drainage line layer, or a Block query.")
+            stac_index = load_stac_catalog_index()
+            registry = load_stac_metadata_registry()
+            client = CoreStackStacClient(primary_root_url=stac_root)
+            block = _resolve_block_records(block_q, stac_index, registry)[0]
+            _, series_list = client.fetch_block_collection(
+                block["collection_url"],
+                state=block["state"],
+                district=block["district"],
+                block=block["block"],
+                metadata_registry=registry,
+            )
+            by_key = {s.layer_key: s for s in series_list}
+            if "drainage_lines_vector" in by_key:
+                d_item = client.fetch_item(by_key["drainage_lines_vector"].latest_item().href)
+                if d_item.is_direct_loadable:
+                    d_path = client.download_item_data(d_item)
+                    drain_features = json.loads(d_path.read_text(encoding="utf-8", errors="replace")).get("features") or []
+            if "dem_raster" in by_key:
+                r_item = client.fetch_item(by_key["dem_raster"].latest_item().href)
+                if r_item.is_direct_loadable:
+                    r_path = client.download_item_data(r_item)
+                    cand = QgsRasterLayer(str(r_path), "CoRE Stack DEM", "gdal")
+                    if cand.isValid():
+                        dem_layer = cand
+
+        # Mode A: Raindrop / Point Water Flow Trace
+        if start_raw:
+            parsed = parse_coordinate(start_raw)
+            if parsed is None:
+                raise QgsProcessingException(f"Invalid START_POINT coordinate: '{start_raw}'. Expected 'lat, lon'.")
+            lat, lon = float(parsed[0]), float(parsed[1])
+            feats_out: List[Dict[str, Any]] = []
+            seed_lon, seed_lat = lon, lat
+            if dem_layer is not None:
+                ext = dem_layer.extent()
+                rect = QgsRectangle(
+                    max(ext.xMinimum(), lon - 0.08),
+                    max(ext.yMinimum(), lat - 0.08),
+                    min(ext.xMaximum(), lon + 0.08),
+                    min(ext.yMaximum(), lat + 0.08),
+                )
+                grid = _sample_raster_grid_for_extent(dem_layer, rect, grid_dim, grid_dim)
+                ov = trace_dem_raindrop_path(
+                    grid,
+                    (rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum()),
+                    lon,
+                    lat,
+                    drainage_features=drain_features or None,
+                )
+                if ov.get("found") and len(ov.get("overland_coords") or []) >= 2:
+                    feats_out.append(
+                        {
+                            "type": "Feature",
+                            "properties": {
+                                "flow_role": "Overland Hillslope Runoff",
+                                "stream_order": 0,
+                                "length_km": ov["overland_km"],
+                            },
+                            "geometry": {
+                                "type": "LineString",
+                                "coordinates": [[p[0], p[1]] for p in ov["overland_coords"]],
+                            },
+                        }
+                    )
+                    if ov.get("stream_entry_point"):
+                        seed_lon, seed_lat = ov["stream_entry_point"]
+            if drain_features:
+                st = trace_drainage_stream_network(drain_features, seed_lon, seed_lat)
+                if st.get("found"):
+                    feats_out.extend(st["feature_collection"]["features"])
+            if not feats_out:
+                raise QgsProcessingException("No water flow path could be traced at the specified point.")
+            fc_out = {"type": "FeatureCollection", "features": feats_out}
+            cat_colors = {
+                "Overland Hillslope Runoff": "#d97706",
+                "Downstream Flow Path to Outlet": "#1d4ed8",
+                "Upstream Contributing Tributaries": "#38bdf8",
+            }
+            line_widths = {
+                "Overland Hillslope Runoff": 0.90,
+                "Downstream Flow Path to Outlet": 1.35,
+                "Upstream Contributing Tributaries": 0.65,
+            }
+            dashed_cats = ("Overland Hillslope Runoff",)
+            summary_obj = {"mode": "raindrop_trace", "lat": lat, "lon": lon, "features": len(feats_out)}
+        else:
+            # Mode B: Full-region DEM Surface Flow Direction & Runoff Corridor Simulation
+            if dem_layer is None:
+                raise QgsProcessingException(
+                    "Provide a DEM raster (or a START_POINT for stream tracing) to simulate regional surface flow."
+                )
+            ext = dem_layer.extent()
+            grid = _sample_raster_grid_for_extent(dem_layer, ext, grid_dim, grid_dim)
+            sim = simulate_dem_surface_flow_field(
+                grid,
+                (ext.xMinimum(), ext.yMinimum(), ext.xMaximum(), ext.yMaximum()),
+            )
+            fc_out = sim["lines_collection"]
+            cat_colors = {
+                "Major Valley Flow Corridor": "#1e3a8a",
+                "Collector Nala / Runoff Channel": "#0284c7",
+                "Hillslope Overland Flow": "#38bdf8",
+            }
+            line_widths = {
+                "Major Valley Flow Corridor": 1.30,
+                "Collector Nala / Runoff Channel": 0.80,
+                "Hillslope Overland Flow": 0.44,
+            }
+            dashed_cats = ()
+            summary_obj = {"mode": "terrain_surface_flow", **sim["summary"]}
+
+        dest_id, count = _write_geojson_fc_to_sink(
+            self,
+            parameters,
+            self.OUTPUT,
+            context,
+            fc_out,
+            wkb_type=QgsWkbTypes.Type.LineString,
+        )
+        if hasattr(context, "willLoadLayerOnCompletion") and context.willLoadLayerOnCompletion(dest_id):
+            self._post_processor = CategorizedLayerPostProcessor(
+                category_field="flow_role",
+                category_colors=cat_colors,
+                extra_abstract="CoRE Stack Water Flow & Surface Runoff Simulation.",
+                directional_arrows=True,
+                line_widths=line_widths,
+                dashed_categories=dashed_cats,
+            )
+            context.layerToLoadOnCompletionDetails(dest_id).setPostProcessor(self._post_processor)
+
+        feedback.pushInfo(f"Generated {count} directional water-flow feature(s).")
+        return {self.OUTPUT: dest_id, "SUMMARY_JSON": json.dumps(summary_obj)}
