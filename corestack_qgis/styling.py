@@ -1,0 +1,266 @@
+"""Main-thread PyQGIS symbology, STAC table:columns field aliasing, and layer metadata applicator.
+
+Cascade for automatic styling:
+  1. Official CoRE Stack STAC assets.style.href (.qml from core-stack-org/QGIS-Styles) via loadNamedStyle().
+  2. Raster fallback: QgsPalettedRasterRenderer built directly from STAC classification:classes (value, label, #color_hint).
+  3. Vector fallback: 5-class graduated choropleth on primary numeric indicator (for SHRUG / Antyodaya / Soil / MWS)
+     or crisp outline/fill symbol for boundaries.
+  4. Human-readable QGIS Field Aliases ('Alias [unit]') set on every vector column from STAC table:columns + registry.
+  5. Layer abstract, keywords, and CC-BY-4.0 / Gram Sabha attribution set in QgsLayerMetadata.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
+
+from qgis.core import (
+    QgsFillSymbol,
+    QgsGraduatedSymbolRenderer,
+    QgsLineSymbol,
+    QgsMarkerSymbol,
+    QgsPalettedRasterRenderer,
+    QgsProcessingLayerPostProcessorInterface,
+    QgsRasterLayer,
+    QgsRendererRange,
+    QgsVectorLayer,
+    QgsWkbTypes,
+)
+from qgis.PyQt.QtGui import QColor
+
+from .core import ParsedStacItem, resolve_field_alias
+
+# Viridis-inspired accessible 5-class choropleth ramp
+_CHOROPLETH_RAMP = ("#440154", "#3b528b", "#21918c", "#5ec962", "#fde725")
+
+
+def apply_vector_field_aliases(
+    layer: QgsVectorLayer,
+    table_columns: Optional[Sequence[Dict[str, Any]]] = None,
+    metadata_registry: Optional[Dict[str, Any]] = None,
+) -> int:
+    """Apply human-readable STAC column aliases & units to every matching field in a QgsVectorLayer."""
+    if not isinstance(layer, QgsVectorLayer) and not hasattr(layer, "setFieldAlias"):
+        return 0
+    applied = 0
+    for idx, field in enumerate(layer.fields()):
+        fname = field.name()
+        alias = resolve_field_alias(fname, table_columns=table_columns, metadata_registry=metadata_registry)
+        if alias and alias != fname:
+            try:
+                layer.setFieldAlias(idx, alias)
+                applied += 1
+            except Exception:
+                pass
+    return applied
+
+
+def apply_layer_metadata(layer, item: Optional[ParsedStacItem] = None, extra_abstract: str = "") -> None:
+    """Attach STAC description, keywords, and CC-BY-4.0 attribution to QgsLayerMetadata."""
+    if not hasattr(layer, "metadata") or not hasattr(layer, "setMetadata"):
+        return
+    try:
+        meta = layer.metadata()
+        abstract_parts = []
+        if item and item.description:
+            abstract_parts.append(item.description)
+        if extra_abstract:
+            abstract_parts.append(extra_abstract)
+        abstract_parts.append(
+            "Source: CoRE Stack Public STAC Catalog (CC-BY-4.0 / CC-BY-SA-4.0). "
+            "Primary community datasets remain governed by village Gram Sabhas."
+        )
+        meta.setAbstract("\n\n".join(abstract_parts))
+        if item and item.title:
+            meta.setTitle(item.title)
+        if item and item.item_url:
+            meta.setIdentifier(item.item_url)
+        layer.setMetadata(meta)
+    except Exception:
+        pass
+
+
+def apply_raster_classification_fallback(
+    layer: QgsRasterLayer,
+    classes: Sequence[Dict[str, Any]],
+) -> bool:
+    """Build a QgsPalettedRasterRenderer from STAC assets.data['classification:classes']."""
+    if not classes:
+        return False
+    try:
+        palette_entries = []
+        for entry in classes:
+            val = int(entry["value"])
+            label = str(entry.get("description") or entry.get("name") or val).replace("_", " ").strip()
+            hex_raw = str(entry.get("color_hint") or "888888").lstrip("#")
+            color = QColor(f"#{hex_raw}")
+            if val == 0 and label.lower() in ("clear", "background", "no data", "nodata"):
+                color.setAlpha(0)
+            palette_entries.append(QgsPalettedRasterRenderer.Class(val, color, label))
+        if not palette_entries:
+            return False
+        renderer = QgsPalettedRasterRenderer(layer.dataProvider(), 1, palette_entries)
+        layer.setRenderer(renderer)
+        layer.triggerRepaint()
+        return True
+    except Exception:
+        return False
+
+
+def _pick_numeric_indicator_field(
+    layer: QgsVectorLayer,
+    preferred_field: str = "",
+) -> Optional[str]:
+    fields = list(layer.fields())
+    names = [f.name() for f in fields]
+    if preferred_field and preferred_field in names:
+        return preferred_field
+    skip = {"id", "fid", "objectid", "uid", "mws_id", "vill_id", "state_cen", "dist_cen", "block_cen"}
+    for f in fields:
+        if f.name().lower() in skip:
+            continue
+        if hasattr(f, "isNumeric") and f.isNumeric():
+            return f.name()
+    return None
+
+
+def apply_vector_fallback_style(
+    layer: QgsVectorLayer,
+    layer_key: str = "",
+    preferred_field: str = "",
+) -> bool:
+    """Apply clean boundary outline or 5-class quantile graduated choropleth when no .qml exists."""
+    try:
+        geom_type = layer.geometryType() if hasattr(layer, "geometryType") else QgsWkbTypes.PolygonGeometry
+        lk = (layer_key or "").lower()
+
+        if geom_type == QgsWkbTypes.LineGeometry:
+            sym = QgsLineSymbol.createSimple({"color": "#0284c7", "width": "0.6"})
+            layer.renderer().setSymbol(sym)
+            layer.triggerRepaint()
+            return True
+
+        if geom_type == QgsWkbTypes.PointGeometry:
+            sym = QgsMarkerSymbol.createSimple({"color": "#e11d48", "outline_color": "#ffffff", "size": "3.0"})
+            layer.renderer().setSymbol(sym)
+            layer.triggerRepaint()
+            return True
+
+        # Admin boundaries: crisp outline
+        if "admin_boundaries" in lk:
+            sym = QgsFillSymbol.createSimple(
+                {"color": "0,0,0,0", "outline_color": "#1e293b", "outline_width": "0.55"}
+            )
+            layer.renderer().setSymbol(sym)
+            layer.triggerRepaint()
+            return True
+
+        # Graduated choropleth for analytical / SHRUG / Antyodaya polygon layers
+        ind_field = _pick_numeric_indicator_field(layer, preferred_field=preferred_field)
+        if ind_field:
+            vals: List[float] = []
+            for feat in layer.getFeatures():
+                v = feat[ind_field]
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    vals.append(float(v))
+            if len(vals) >= 2 and min(vals) < max(vals):
+                vals.sort()
+                n = len(vals)
+                k = len(_CHOROPLETH_RAMP)
+                ranges = []
+                for i in range(k):
+                    lo = vals[int(i * (n - 1) / k)]
+                    hi = vals[int((i + 1) * (n - 1) / k)]
+                    if i > 0 and lo == hi:
+                        continue
+                    sym = QgsFillSymbol.createSimple(
+                        {
+                            "color": _CHOROPLETH_RAMP[i],
+                            "outline_color": "#334155",
+                            "outline_width": "0.25",
+                        }
+                    )
+                    sym.setOpacity(0.75)
+                    ranges.append(QgsRendererRange(lo, hi, sym, f"{lo:.2f} – {hi:.2f}"))
+                if ranges:
+                    layer.setRenderer(QgsGraduatedSymbolRenderer(ind_field, ranges))
+                    layer.triggerRepaint()
+                    return True
+
+        # Fallback clean translucent polygon
+        sym = QgsFillSymbol.createSimple(
+            {"color": "42,157,143,95", "outline_color": "#0f4c5c", "outline_width": "0.4"}
+        )
+        layer.renderer().setSymbol(sym)
+        layer.triggerRepaint()
+        return True
+    except Exception:
+        return False
+
+
+def apply_stac_styling_and_schema(
+    layer,
+    *,
+    item: Optional[ParsedStacItem] = None,
+    qml_path: Optional[Path] = None,
+    layer_key: str = "",
+    metadata_registry: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Apply full styling + field alias + metadata cascade to a loaded QGIS layer (main thread only)."""
+    style_applied = "default"
+    if qml_path is not None and Path(qml_path).is_file():
+        try:
+            _, ok = layer.loadNamedStyle(str(qml_path))
+            if ok:
+                layer.triggerRepaint()
+                style_applied = "stac_qml"
+        except Exception:
+            pass
+
+    if style_applied == "default":
+        if item and item.is_raster and item.classification_classes:
+            if apply_raster_classification_fallback(layer, item.classification_classes):
+                style_applied = "stac_classification_classes"
+        elif not (item and item.is_raster):
+            pref = ((metadata_registry or {}).get("layers") or {}).get(layer_key, {}).get("default_indicator", "")
+            if apply_vector_fallback_style(layer, layer_key=layer_key, preferred_field=pref):
+                style_applied = "graduated_fallback"
+
+    aliases_count = 0
+    if not (item and item.is_raster):
+        aliases_count = apply_vector_field_aliases(
+            layer,
+            table_columns=item.table_columns if item else None,
+            metadata_registry=metadata_registry,
+        )
+
+    apply_layer_metadata(layer, item=item)
+    return {"style_applied": style_applied, "aliases_applied": aliases_count}
+
+
+class StacLayerPostProcessor(QgsProcessingLayerPostProcessorInterface):
+    """Main-thread post-processor for QGIS Processing algorithms to apply QML styles & field aliases."""
+
+    def __init__(
+        self,
+        *,
+        item: Optional[ParsedStacItem] = None,
+        qml_path: Optional[Path] = None,
+        layer_key: str = "",
+        metadata_registry: Optional[Dict[str, Any]] = None,
+    ):
+        super().__init__()
+        self._item = item
+        self._qml_path = qml_path
+        self._layer_key = layer_key
+        self._registry = metadata_registry
+        self.last_result: Dict[str, Any] = {}
+
+    def postProcessLayer(self, layer, context, feedback):
+        self.last_result = apply_stac_styling_and_schema(
+            layer,
+            item=self._item,
+            qml_path=self._qml_path,
+            layer_key=self._layer_key,
+            metadata_registry=self._registry,
+        )

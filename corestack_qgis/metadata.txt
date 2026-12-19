@@ -1,0 +1,27 @@
+[general]
+name=CoRE Stack STAC Explorer & Methodologies
+qgisMinimumVersion=3.28
+qgisMaximumVersion=4.99
+description=Direct STAC explorer, auto-styled 80+ watershed & socio-environmental layers, Guided NRM Methodology Bundles (KYL, CLART, Drought, Restoration, SHRUG), STACD pipeline DAG viewer, 9-script Indic Ctrl+K search, Place Dossier, and Processing Toolbox algorithms.
+version=0.1.0
+author=Amit Kumar
+email=k.a.m.i.t@protonmail.com
+
+about=Fully STAC-direct, zero-dependency PyQGIS plugin for CoRE Stack (https://core-stack.org). Works out of the box with zero local backend or CoRE Stack repository required — fetching all Tehsil-wise (643+ blocks across 25 states) and Pan-India collections, native QGIS .qml styles, table:columns human-readable field aliases & units, classification:classes palettes, and methodology documentation directly from https://catalog.stac.core-stack.org/ (with automatic S3 mirror failover). Includes 6 Guided NRM Methodology Bundles, an interactive STACD Pipeline DAG Explorer, 9-script Indic fuzzy & DIGIPIN/OLC/CS-* Ctrl+K Locator, Click-to-Inspect Place & Micro-Watershed Dossier, and 5 QGIS Processing Toolbox algorithms including Multi-Tehsil MWS Deduplicated Merge & Indicator Join.
+
+tracker=https://github.com/amitportal/qgis-plugin-corestack/issues
+repository=https://github.com/amitportal/qgis-plugin-corestack
+homepage=https://core-stack.org/
+
+hasProcessingProvider=yes
+tags=corestack,stac,watershed,hydrology,nrm,india,clart,lulc,drought,shrug,digipin,plus codes,processing,locator
+category=Web
+icon=icons/icon.png
+experimental=False
+deprecated=False
+server=False
+changelog=0.1.0:
+  - Initial fully STAC-direct release connecting directly to catalog.stac.core-stack.org with S3 mirror failover
+  - 4-tab Explorer Dock: Browse/Load 80+ STAC layers with auto .qml/classification styling & field aliases, 6 Guided NRM Methodology Bundles + STACD Pipeline DAG Explorer, Click-to-Inspect Place & Watershed Dossier, and STAC Cache Settings
+  - Ctrl+K Locator filter (cs) with 9-script Indic transliteration, Indian alias folding, and OLC/DIGIPIN/CS-* resolution
+  - 5 QGIS Processing Toolbox algorithms: Fetch STAC Layers, Multi-Tehsil MWS Deduplicated Merge & Join, Batch Point/Polygon STAC Dossier, Socio-Environmental/SHRUG STAC Synthesis, and Location Code Enricher

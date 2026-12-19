@@ -1,0 +1,39 @@
+# ==============================================================================
+# ignore-unless-specified.txt — Global Quarantine & Context-Isolation Standard
+# ==============================================================================
+# Enforced deterministically by ~/.gemini/config/hooks/quarantine_guard.py
+#
+# HOW IT WORKS:
+# - Any file or directory listed below is QUARANTINED: AI agents are HARD-BLOCKED
+#   from reading or grepping it UNLESS you explicitly name it in your chat message.
+# - Files matching *_NO_AI_EDIT* or *_HUMAN_ONLY* are ALSO permanently locked
+#   against ANY modification (write_file, edit_file, or mutating shell commands),
+#   even if you mention them in chat.
+# - One pattern per line. Lines starting with '#' are comments.
+# - Optional time cutoff: uncomment CUTOFF_DATE=YYYY-MM-DD to also block reading
+#   older markdown/text notes (mtime < CUTOFF_DATE) unless explicitly named.
+# ==============================================================================
+
+# --- Optional Time Cutoff (uncomment to activate) ---
+# CUTOFF_DATE=2026-12-09
+# CUTOFF_DIRS=notes/,research/,docs/
+
+# --- Standardized Generic File Patterns (usable in any repo) ---
+*_NO_AI_EDIT*
+*_HUMAN_ONLY*
+HUMAN_NOTES*
+PERSONAL_NOTES*
+RAW_NOTES*
+STALE_*
+DEPRECATED_*
+OLD_*
+
+# --- Standardized Generic Subdirectory Names (usable in any repo) ---
+.quarantine/
+quarantine/
+.legacy/
+legacy/
+.archive/
+archive/
+.scratch/
+.private/
