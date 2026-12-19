@@ -175,7 +175,6 @@ Every planning output below was generated directly by **CoRE Stack Explorer (`v0
 ### Complete Guides, Video Storyboard & Brand Assets
 - **Complete Illustrated Practitioner Tutorial (10 clean single-focus time-series/hydrology GIF/MP4 animations + 8 workflow clips + 26 high-res plates):** [docs/tutorial/TUTORIAL.md](docs/tutorial/TUTORIAL.md) (and standalone [docs/tutorial/TUTORIAL.html](docs/tutorial/TUTORIAL.html))
 - **YouTube Narration Script & Storyboard:** [docs/tutorial/YOUTUBE_SCRIPT_AND_STORYBOARD.md](docs/tutorial/YOUTUBE_SCRIPT_AND_STORYBOARD.md)
-- **Publishing & Portal Compliance Guide (`plugins.qgis.org`):** [PUBLISHING.md](PUBLISHING.md)
 - **Reusable Vectorized Brand Assets (for all CoRE Stack platforms):** [`assets/brand/corestack_logo.svg`](assets/brand/corestack_logo.svg) & [`assets/brand/corestack_logo_badge.svg`](assets/brand/corestack_logo_badge.svg)
 
 ---
