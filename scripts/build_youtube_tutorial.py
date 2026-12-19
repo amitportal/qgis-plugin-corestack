@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Build upload-ready Full-HD (1920x1080, 30fps) YouTube Tutorial videos for
-CoRE Stack Explorer for QGIS (v0.4.2) in BOTH Indian English and Hindi.
+"""Build upload-ready, evergreen Full-HD (1920x1080, 30fps) YouTube Tutorial videos
+for CoRE Stack Explorer for QGIS in BOTH Indian English and Hindi.
 
 Features:
+- High-retention animated opening hook right at 0:00 (rapid-cut live hydrology & crop
+  animations dissolving into the branded CoRE Stack title card) + live 2x2 animated
+  quad-split showcase mosaic in Beat 2
 - Natural Indian neural voices via edge-tts:
     * Indian English: en-IN-PrabhatNeural (default) or en-IN-NeerjaExpressiveNeural
     * Indian Hindi:   hi-IN-MadhurNeural (default) or hi-IN-SwaraNeural
+- Evergreen script, cards, thumbnails & upload metadata (no version numbers, no
+  changing block/state counts, assumes normal QGIS Plugin Manager install + GitHub)
 - Millisecond-accurate .srt subtitles synced to actual audio timing
-- Branded 1920x1080 CoRE Stack Intro, 3-Option Install Card, Outro Card & 1280x720 Thumbnails
-  (crisp Devanagari shaping via Nirmala UI + Pillow raqm/HarfBuzz & vectorized SVG logo via cairosvg)
+- Crisp Devanagari shaping via Nirmala UI + Pillow raqm/HarfBuzz & vectorized SVG logo
 - All 10 clean single-focus time-series & hydrology animations + Inspector, D8 DEM/Raindrop,
   5-Model NRM Suitability & Stress-to-Gram-Sabha-Print-Map walkthroughs
 - Copyright-free procedural gentle ambient underscore ducked cleanly under voiceover
@@ -37,7 +41,7 @@ import cairosvg
 import edge_tts
 import imageio_ffmpeg
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MEDIA_DIR = REPO_ROOT / "docs" / "tutorial" / "media"
@@ -49,7 +53,6 @@ FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 WIDTH = 1920
 HEIGHT = 1080
 FPS = 30
-XFADE_DUR = 0.40
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +104,7 @@ def _render_svg_rgba(svg_path: Path, size: int) -> Image.Image:
 
 
 # ---------------------------------------------------------------------------
-# Synchronized Dual-Language Storyboard (17 Beats -> 8 YouTube Chapters)
+# Evergreen Dual-Language Storyboard (17 Beats -> 8 YouTube Chapters)
 # ---------------------------------------------------------------------------
 @dataclass
 class BeatSpec:
@@ -111,7 +114,7 @@ class BeatSpec:
     chapter_hi: str
     pill_en: str
     pill_hi: str
-    visual_kind: str  # "card_intro", "card_mosaic", "card_install", "still_pair", "clip", "clip_pair", "clip_then_still", "card_outro"
+    visual_kind: str  # "hook_reel_then_intro", "animated_mosaic", "card_install", "still_pair", "clip", "clip_pair", "clip_then_outro"
     sources: List[str]
     loop_clip: bool
     narration_en: str
@@ -122,98 +125,105 @@ BEATS: List[BeatSpec] = [
     BeatSpec(
         beat_id="01_intro",
         chapter_idx=1,
-        chapter_en="Introducing CoRE Stack Explorer for QGIS (v0.4.2)",
-        chapter_hi="परिचय: क्यूजीआईएस के लिए कोर स्टैक एक्सप्लोरर (v0.4.2)",
-        pill_en="",
-        pill_hi="",
-        visual_kind="card_intro",
-        sources=[],
+        chapter_en="Introducing CoRE Stack Explorer for QGIS",
+        chapter_hi="परिचय: क्यूजीआईएस में कोर स्टैक एक्सप्लोरर",
+        pill_en="CORE STACK EXPLORER FOR QGIS · LIVE PREVIEW",
+        pill_hi="क्यूजीआईएस में कोर स्टैक एक्सप्लोरर · लाइव झलक",
+        visual_kind="hook_reel_then_intro",
+        sources=[
+            "anim_02_surface_runoff_pulse.mp4",
+            "anim_04_groundwater_recharge_vs_draft_deltag.mp4",
+            "anim_06_waterbodies_kharif_rabi_zaid_clean.mp4",
+            "anim_07_rivers_canals_streams_flow_clean.mp4",
+            "anim_08_mws_inflow_outflow_closeup.mp4",
+            "anim_09_crop_cycles_lulc_8year_2017_2024.mp4",
+        ],
         loop_clip=False,
         narration_en=(
             "Namaste and welcome! Have you ever wanted to watch an entire Indian tehsil breathe across monsoon storms, "
             "surface runoff, groundwater recharge, village ponds, flowing rivers, and eight years of crop cycles — all live inside QGIS? "
-            "Meet CoRE Stack Explorer version zero point four point two — a free, open-source, zero-dependency QGIS plugin "
+            "Meet CoRE Stack Explorer — a free, open-source QGIS plugin "
             "built for watershed planners, NGOs, Gram Sabhas, and researchers across India."
         ),
         narration_hi=(
             "नमस्ते और स्वागत है! क्या आपने कभी पूरे एक भारतीय तहसील या ब्लॉक को मानसून की बारिश, सतही बहाव, भूजल रिचार्ज, "
             "गाँव के तालाबों, बहती नदियों और आठ साल के फसल चक्रों के साथ क्यू-जी-आई-एस में लाइव बदलते हुए देखा है? "
-            "मिलिए कोर स्टैक एक्सप्लोरर वर्ज़न शून्य दशमलव चार दशमलव दो से — एक पूरी तरह मुफ्त और ओपन-सोर्स क्यू-जी-आई-एस प्लगइन, "
+            "मिलिए कोर स्टैक एक्सप्लोरर से — एक पूरी तरह मुफ्त और ओपन-सोर्स क्यू-जी-आई-एस प्लगइन, "
             "जो भारत के वॉटरशेड प्लानर्स, स्वयंसेवी संस्थाओं, ग्राम सभाओं और शोधकर्ताओं के लिए बनाया गया है।"
         ),
     ),
     BeatSpec(
         beat_id="02_highlights_mosaic",
         chapter_idx=1,
-        chapter_en="Introducing CoRE Stack Explorer for QGIS (v0.4.2)",
-        chapter_hi="परिचय: क्यूजीआईएस के लिए कोर स्टैक एक्सप्लोरर (v0.4.2)",
-        pill_en="MASALIA BLOCK · DUMKA, JHARKHAND",
-        pill_hi="मासलिया ब्लॉक · दुमका, झारखंड",
-        visual_kind="card_mosaic",
+        chapter_en="Introducing CoRE Stack Explorer for QGIS",
+        chapter_hi="परिचय: क्यूजीआईएस में कोर स्टैक एक्सप्लोरर",
+        pill_en="",
+        pill_hi="",
+        visual_kind="animated_mosaic",
         sources=[
-            "s02_surface_runoff_peak.png",
-            "s06_waterbodies_kharif_vs_zaid.png",
-            "s08_mws_inflow_outflow_closeup.png",
-            "s09_crop_cycles_lulc_2024.png",
+            "anim_02_surface_runoff_pulse.mp4",
+            "anim_06_waterbodies_kharif_rabi_zaid_clean.mp4",
+            "anim_08_mws_inflow_outflow_closeup.mp4",
+            "anim_09_crop_cycles_lulc_8year_2017_2024.mp4",
         ],
-        loop_clip=False,
+        loop_clip=True,
         narration_en=(
             "Everything you will see in this tutorial is captured live inside QGIS using real open CoRE Stack data "
             "for Masalia Block in Dumka District, Jharkhand — covering sixty-seven micro-watersheds, over thirteen hundred village ponds, "
-            "and nearly a decade of satellite and hydrological observations, with zero local server setup."
+            "and nearly a decade of satellite and hydrological observations, without any tedious setup or writing code."
         ),
         narration_hi=(
             "इस ट्यूटोरियल में आप जो भी देखेंगे, वह सब झारखंड के दुमका ज़िले के मासलिया ब्लॉक के वास्तविक ओपन कोर स्टैक डेटा पर "
             "क्यू-जी-आई-एस के अंदर लाइव रिकॉर्ड किया गया है — जिसमें सड़सठ माइक्रो-वॉटरशेड, तेरह सौ से ज़्यादा गाँव के तालाब "
-            "और लगभग एक दशक का सैटेलाइट व जल-संतुलन डेटा शामिल है, बिना किसी लोकल सर्वर के।"
+            "और लगभग एक दशक का सैटेलाइट व जल-संतुलन डेटा शामिल है, बिना किसी झंझट वाले सेटअप या कोडिंग के।"
         ),
     ),
     BeatSpec(
         beat_id="03_install",
         chapter_idx=2,
-        chapter_en="1-Click Install in QGIS (3.28+ & 4.x)",
-        chapter_hi="क्यूजीआईएस में 1-क्लिक इंस्टॉलेशन (3.28+ और 4.x)",
+        chapter_en="1-Click Install in QGIS (QGIS 3 & QGIS 4)",
+        chapter_hi="क्यूजीआईएस में 1-क्लिक इंस्टॉलेशन (QGIS 3 और 4)",
         pill_en="",
         pill_hi="",
         visual_kind="card_install",
         sources=["01_explorer_overview.png"],
         loop_clip=False,
         narration_en=(
-            "Installing takes less than thirty seconds on both QGIS three point two eight and QGIS four. "
-            "CoRE Stack Explorer has been submitted to the official QGIS Plugins Portal, currently pending moderator approval. "
-            "Meanwhile, you can install it immediately today in two ways: either add our auto-updating CoRE Stack plugin repository URL "
-            "inside QGIS Plugin Manager settings, or download the release zip directly from GitHub and choose Install from ZIP. "
-            "No Python pip installs are required, and two toolbar icons appear immediately: CoRE Stack Explorer and CoRE Stack Inspector."
+            "Installing takes less than thirty seconds on both QGIS three and QGIS four. "
+            "Simply open Plugins, then Manage and Install Plugins inside QGIS, search for CoRE Stack Explorer, and click Install Plugin — "
+            "just like any standard QGIS plugin. You can also install it anytime from our GitHub repository, either by adding the auto-updating "
+            "plugin repository URL in Plugin Manager settings, or by downloading the latest release ZIP and choosing Install from ZIP. "
+            "No extra Python packages are required, and two toolbar icons appear right away: CoRE Stack Explorer and CoRE Stack Inspector."
         ),
         narration_hi=(
-            "इसे इंस्टॉल करने में तीस सेकंड से भी कम समय लगता है, और यह क्यू-जी-आई-एस तीन दशमलव दो आठ और क्यू-जी-आई-एस चार, दोनों पर चलता है। "
-            "कोर स्टैक एक्सप्लोरर को ऑफिशियल क्यू-जी-आई-एस प्लगइन पोर्टल पर सबमिट कर दिया गया है, जो अभी मॉडरेटर अप्रूवल की प्रक्रिया में है। "
-            "तब तक आप इसे आज ही दो आसान तरीकों से इंस्टॉल कर सकते हैं: क्यू-जी-आई-एस प्लगइन मैनेजर में हमारी ऑटो-अपडेटिंग रिपॉज़िटरी यू-आर-एल जोड़ें, "
-            "या गिटहब से सीधे ज़िप फाइल डाउनलोड करके इंस्टॉल फ्रॉम ज़िप चुनें। किसी अतिरिक्त पाइथन पैकेज की ज़रूरत नहीं पड़ती, "
-            "और टूलबार पर तुरंत दो आइकन दिखने लगते हैं: कोर स्टैक एक्सप्लोरर और कोर स्टैक इंस्पेक्टर।"
+            "इसे इंस्टॉल करने में तीस सेकंड से भी कम समय लगता है, और यह क्यू-जी-आई-एस तीन और क्यू-जी-आई-एस चार, दोनों पर चलता है। "
+            "बस क्यू-जी-आई-एस में प्लगइन्स, फिर मैनेज एंड इंस्टॉल प्लगइन्स खोलें, कोर स्टैक एक्सप्लोरर खोजें और इंस्टॉल प्लगइन पर क्लिक करें — "
+            "बिल्कुल किसी भी सामान्य क्यू-जी-आई-एस प्लगइन की तरह। आप इसे हमारी गिटहब रिपॉज़िटरी से भी कभी भी इंस्टॉल कर सकते हैं, "
+            "चाहे प्लगइन मैनेजर में ऑटो-अपडेटिंग रिपॉज़िटरी यू-आर-एल जोड़कर या लेटेस्ट रिलीज़ ज़िप डाउनलोड करके। "
+            "किसी अतिरिक्त पाइथन पैकेज की ज़रूरत नहीं पड़ती, और टूलबार पर तुरंत दो आइकन दिखने लगते हैं: कोर स्टैक एक्सप्लोरर और कोर स्टैक इंस्पेक्टर।"
         ),
     ),
     BeatSpec(
         beat_id="04_layers_bundles",
         chapter_idx=3,
-        chapter_en="720+ Live Landscapes, 6 Guided NRM Bundles & Zero-Duplicate Caching",
-        chapter_hi="720+ ब्लॉक, 6 गाइडेड एनआरएम बंडल और स्मार्ट कैशिंग",
-        pill_en="CH 3 · LIVE STAC CATALOG & 6 NRM BUNDLES",
-        pill_hi="अध्याय 3 · लाइव स्टैक कैटलॉग और 6 एनआरएम बंडल",
+        chapter_en="Precomputed CoRE Stack Datasets, Guided NRM Bundles & Smart Caching",
+        chapter_hi="कोर स्टैक प्री-कंप्यूटेड डेटासेट, गाइडेड एनआरएम बंडल और स्मार्ट कैशिंग",
+        pill_en="CH 3 · CORE STACK DATASETS & GUIDED NRM BUNDLES",
+        pill_hi="अध्याय 3 · कोर स्टैक डेटासेट और गाइडेड एनआरएम बंडल",
         visual_kind="still_pair",
         sources=["01_explorer_overview.png", "02_styled_watershed_layers.png"],
         loop_clip=False,
         narration_en=(
-            "In the Layers tab, the plugin quietly syncs with CoRE Stack's live open STAC API across more than seven hundred twenty blocks "
-            "in twenty-five states — so newly published regions and layers appear automatically. "
+            "In the Layers tab, the plugin connects straight to all precomputed, rich geospatial datasets from CoRE Stack across Indian tehsils — "
+            "so newly published regions and layers appear automatically. "
             "Search in English or nine Indian scripts, pick any of the six Guided NRM Methodology Bundles — from Know Your Landscape and CLART water structures "
             "to drought, restoration, soil health, and SHRUG socio-environmental overlays — and preview a transparent pre-flight manifest "
             "showing exactly which layers are already on your map, cached on disk, or ready to download. "
             "Every layer loads auto-styled with official CoRE Stack cartography and zero duplicates."
         ),
         narration_hi=(
-            "लेयर्स टैब में यह प्लगइन कोर स्टैक के लाइव ओपन स्टैक ए-पी-आई से पच्चीस से अधिक राज्यों के सात सौ बीस से ज़्यादा ब्लॉकों को अपने-आप सिंक कर लेता है, "
-            "ताकि हर नया ब्लॉक और नई लेयर तुरंत दिखाई दे। आप अंग्रेज़ी या नौ भारतीय भाषाओं में खोज सकते हैं और छह गाइडेड एन-आर-एम बंडल में से चुन सकते हैं — "
+            "लेयर्स टैब में यह प्लगइन पूरे भारत के तहसीलों के लिए कोर स्टैक के सभी प्री-कंप्यूटेड और समृद्ध जियोस्पेशियल डेटासेट से सीधे जुड़ जाता है, "
+            "ताकि हर नया क्षेत्र और नई लेयर अपने-आप दिखाई दे। आप अंग्रेज़ी या नौ भारतीय भाषाओं में खोज सकते हैं और छह गाइडेड एन-आर-एम बंडल में से चुन सकते हैं — "
             "जैसे नो योर लैंडस्केप, क्लार्ट जल संरचना प्लानिंग, सूखा, वन बहाली, मिट्टी स्वास्थ्य या श्रग सामाजिक-आर्थिक डेटा। "
             "डाउनलोड से पहले ही यह साफ दिखा देता है कि कौन सी लेयर मैप पर है, कौन सी लोकल कैश में है और कौन सी डाउनलोड होगी — "
             "और हर लेयर ऑफिशियल कोर स्टैक रंगों के साथ बिना किसी डुप्लिकेट के लोड होती है।"
@@ -234,14 +244,14 @@ BEATS: List[BeatSpec] = [
             "Instantly, the exact micro-watershed polygon lights up on the canvas. "
             "The Inspector decodes every underlying raster pixel — telling you its thirty-meter CLART recharge zone and recommended NRM structures, "
             "plots twenty-seventeen to twenty-twenty-four land-use pixel shifts, and converts CoRE Stack's serialized JSON water-balance columns "
-            "directly into readable annual tables and embedded hydrological charts — with zero raw JSON clutter."
+            "directly into readable annual tables and embedded hydrological charts — without any cleaning or calculations on your part."
         ),
         narration_hi=(
             "अब टूलबार से कोर स्टैक इंस्पेक्टर चुनें और मैप पर कहीं भी क्लिक करें। "
             "तुरंत ही वह सटीक माइक्रो-वॉटरशेड पॉलीगॉन मैप पर हाइलाइट हो जाता है। "
             "इंस्पेक्टर हर रास्टर पिक्सेल का अर्थ समझाता है — जैसे तीस मीटर क्लार्ट भूजल रिचार्ज ज़ोन और उपयुक्त जल संरचनाएँ, "
             "दो हज़ार सत्रह से चौबीस तक के भूमि-उपयोग बदलाव दिखाता है, और कोर स्टैक के जटिल जेसन जल-संतुलन डेटा को "
-            "सीधे साफ़ वार्षिक तालिकाओं और विज़ुअल चार्ट में बदल देता है।"
+            "सीधे साफ़ वार्षिक तालिकाओं और विज़ुअल चार्ट में बदल देता है — बिना किसी डेटा क्लीनिंग या मैनुअल गणना के।"
         ),
     ),
     BeatSpec(
@@ -315,7 +325,7 @@ BEATS: List[BeatSpec] = [
         chapter_en="Complete Water Balance (P → RunOff → ET → ΔG → G)",
         chapter_hi="संपूर्ण पाक्षिक जल संतुलन (वर्षा → बहाव → ET → रिचार्ज → भूजल भंडार)",
         pill_en="ACT 1 · WATER BALANCE (4/5) · RECHARGE VS DRAFT (ΔG)",
-        pill_hi="भाग 1 · जल संतुलन (4/5) · भूजल रिचार्ज बनाम दोहन (ΔG)",
+        pill_hi="भाग 1 · जल संतुलन (4/5) · भूजल रिचार्ज बनाम दोहन (DeltaG)",
         visual_kind="clip",
         sources=["anim_04_groundwater_recharge_vs_draft_deltag.mp4"],
         loop_clip=False,
@@ -357,7 +367,7 @@ BEATS: List[BeatSpec] = [
         chapter_en="Village Ponds, Flowing Rivers & Canals, MWS In/Out & D8 DEM Flow",
         chapter_hi="गाँव के तालाब, बहती नदियाँ-नहरें, MWS इन/आउट और D8 टेरेन फ्लो",
         pill_en="ACT 2 · 1,311 VILLAGE PONDS (KHARIF → RABI → ZAID)",
-        pill_hi="भाग 2 · 1,311 गाँव के तालाब (खरीफ़ → रबी → ज़ायद)",
+        pill_hi="भाग 2 · 1,311 गाँव के तालाब (खरीफ़ - रबी - ज़ायद)",
         visual_kind="clip",
         sources=["anim_06_waterbodies_kharif_rabi_zaid_clean.mp4"],
         loop_clip=False,
@@ -495,7 +505,7 @@ BEATS: List[BeatSpec] = [
         chapter_en="5-Model NRM Suitability, Stress Scoring & Gram Sabha Print Maps",
         chapter_hi="5-मॉडल एनआरएम उपयुक्तता, स्ट्रेस स्कोरिंग और ग्राम सभा प्रिंट मैप",
         pill_en="ACT 5 · STRESS SCORING → CHOROPLETH → A4 PRINT MAP",
-        pill_hi="भाग 5 · स्ट्रेस स्कोरिंग → कोरोप्लेथ → ग्राम सभा A4 मैप",
+        pill_hi="भाग 5 · स्ट्रेस स्कोरिंग · कोरोप्लेथ · ग्राम सभा A4 मैप",
         visual_kind="clip_then_outro",
         sources=["clip_02_watershed_analytics_to_print_map.mp4"],
         loop_clip=False,
@@ -518,7 +528,7 @@ BEATS: List[BeatSpec] = [
 
 
 # ---------------------------------------------------------------------------
-# Branded Graphic Card & Thumbnail Renderers (EN & HI)
+# Branded Evergreen Graphic Card, Overlay & Thumbnail Renderers (EN & HI)
 # ---------------------------------------------------------------------------
 def _draw_gradient_bg(w: int, h: int, top_rgb=(11, 27, 45), bot_rgb=(15, 76, 92)) -> Image.Image:
     y = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
@@ -534,7 +544,7 @@ def _draw_rounded_box(
     draw: ImageDraw.ImageDraw,
     xy: Tuple[int, int, int, int],
     radius: int,
-    fill: Tuple[int, ...],
+    fill: Optional[Tuple[int, ...]],
     outline: Optional[Tuple[int, ...]] = None,
     width: int = 2,
 ) -> None:
@@ -560,17 +570,14 @@ def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFon
 
 def render_intro_card(lang: str, out_path: Path) -> None:
     bg = _draw_gradient_bg(WIDTH, HEIGHT, (10, 22, 40), (13, 82, 92)).convert("RGBA")
-    # Subtle faded background collage strip on right (map only, no dock chrome)
     plate = Image.open(MEDIA_DIR / "s09_crop_cycles_lulc_2024.png").convert("RGBA")
     plate = plate.crop((380, 120, 1340, 920)).resize((820, 680), Image.Resampling.LANCZOS)
     mask = Image.new("L", plate.size, 44)
     bg.paste(plate, (WIDTH - 920, 195), mask)
 
-    # Dark vignette overlay over right image so text stays ultra-crisp
     ov = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     od = ImageDraw.Draw(ov)
     _draw_rounded_box(od, (90, 95, WIDTH - 90, HEIGHT - 95), 34, fill=(10, 20, 36, 215), outline=(20, 184, 166, 175), width=3)
-    # Amber bottom accent bar
     od.rounded_rectangle((90, HEIGHT - 109, WIDTH - 90, HEIGHT - 95), radius=8, fill=(217, 119, 6, 255))
     bg = Image.alpha_composite(bg, ov)
 
@@ -582,11 +589,12 @@ def render_intro_card(lang: str, out_path: Path) -> None:
     f_title = get_font(lang, 72 if lang == "en" else 64, bold=True)
     f_sub = get_font(lang, 34 if lang == "en" else 32, bold=False)
     f_chip = get_font(lang, 24, bold=True)
-    f_foot = get_font("en", 24, bold=False)
 
-    pill_txt = "FREE & OPEN-SOURCE PYQGIS PLUGIN · v0.4.2" if lang == "en" else "निःशुल्क ओपन-सोर्स क्यूजीआईएस प्लगइन · v0.4.2"
-    _draw_rounded_box(d, (415, 185, 1180 if lang == "en" else 1120, 240), 26, fill=(15, 118, 110, 245))
-    d.text((442, 196), pill_txt, font=f_pill, fill=(255, 255, 255))
+    pill_txt = "FREE & OPEN-SOURCE QGIS PLUGIN" if lang == "en" else "निःशुल्क ओपन-सोर्स क्यूजीआईएस प्लगइन"
+    bb_p = d.textbbox((0, 0), pill_txt, font=f_pill)
+    pw = (bb_p[2] - bb_p[0]) + 56
+    _draw_rounded_box(d, (415, 185, 415 + pw, 240), 26, fill=(15, 118, 110, 245))
+    d.text((443, 196), pill_txt, font=f_pill, fill=(255, 255, 255))
 
     title = "CoRE Stack Explorer for QGIS" if lang == "en" else "क्यूजीआईएस में कोर स्टैक एक्सप्लोरर"
     d.text((415, 260), title, font=f_title, fill=(248, 250, 252))
@@ -604,9 +612,9 @@ def render_intro_card(lang: str, out_path: Path) -> None:
         y_cur += 54
 
     chips = (
-        ["720+ Blocks · 25+ States", "QGIS 3.28+ & QGIS 4.x", "Zero Backend Setup", "10 Clean Time-Series Animations", "AGPL-3.0 · CC-BY-4.0"]
+        ["Precomputed India Datasets", "QGIS 3 & QGIS 4", "No Code · No Setup", "Live Time-Series & Flow", "AGPL-3.0 · CC-BY-4.0"]
         if lang == "en"
-        else ["720+ ब्लॉक · 25+ राज्य", "QGIS 3.28+ व QGIS 4.x", "बिना सर्वर सेटअप", "10 साफ़ टाइम-सीरीज़ एनिमेशन", "AGPL-3.0 · CC-BY-4.0"]
+        else ["प्री-कंप्यूटेड भारतीय डेटासेट", "QGIS 3 और QGIS 4", "बिना कोडिंग · सरल सेटअप", "लाइव टाइम-सीरीज़ व प्रवाह", "AGPL-3.0 · CC-BY-4.0"]
     )
     cx, cy = 170, 625
     for ch in chips:
@@ -624,22 +632,36 @@ def render_intro_card(lang: str, out_path: Path) -> None:
         if lang == "en"
         else "लाइव डेमो: मासलिया ब्लॉक, दुमका, झारखंड   |   core-stack.org   |   github.com/amitportal/qgis-plugin-corestack"
     )
-    f_fl = get_font(lang, 24, bold=False)
-    d.text((170, 880), foot_txt, font=f_fl, fill=(148, 163, 184))
+    d.text((170, 880), foot_txt, font=get_font(lang, 24, bold=False), fill=(148, 163, 184))
     bg.convert("RGB").save(str(out_path))
 
 
-def render_mosaic_card(lang: str, sources: List[str], out_path: Path) -> None:
+MOSAIC_SLOTS = [
+    (70, 98, 865, 412),
+    (985, 98, 865, 412),
+    (70, 528, 865, 412),
+    (985, 528, 865, 412),
+]
+
+
+def render_mosaic_frame_overlay(lang: str, out_path: Path) -> None:
+    """Create a 1920x1080 RGBA frame with 4 transparent rectangular windows for live 2x2 video."""
     bg = _draw_gradient_bg(WIDTH, HEIGHT, (15, 23, 42), (17, 56, 68)).convert("RGBA")
+    arr = np.array(bg)
+    # Punch crisp transparent windows where the 4 animated videos shine through!
+    for sx, sy, sw, sh in MOSAIC_SLOTS:
+        arr[sy : sy + sh, sx : sx + sw, 3] = 0
+    bg = Image.fromarray(arr, mode="RGBA")
     d = ImageDraw.Draw(bg, "RGBA")
+
     f_hdr = get_font(lang, 34 if lang == "en" else 32, bold=True)
     f_lbl = get_font(lang, 24, bold=True)
     hdr = (
-        "Masalia Block, Dumka, Jharkhand — 67 Micro-Watersheds · 1,311 Ponds · 8–9 Years Open STAC Data"
+        "Live Inside QGIS — Masalia Block, Dumka, Jharkhand (67 Micro-Watersheds · 1,311 Ponds)"
         if lang == "en"
-        else "मासलिया ब्लॉक, दुमका, झारखंड — 67 माइक्रो-वॉटरशेड · 1,311 तालाब · 8–9 वर्षों का ओपन डेटा"
+        else "QGIS में लाइव — मासलिया ब्लॉक, दुमका, झारखंड (67 माइक्रो-वॉटरशेड · 1,311 तालाब)"
     )
-    d.text((70, 38), hdr, font=f_hdr, fill=(248, 250, 252))
+    d.text((70, 38), hdr, font=f_hdr, fill=(248, 250, 252, 255))
 
     labels = (
         [
@@ -651,31 +673,17 @@ def render_mosaic_card(lang: str, sources: List[str], out_path: Path) -> None:
         if lang == "en"
         else [
             "1. पाक्षिक सतही बहाव हॉटस्पॉट (10–140 mm)",
-            "2. 1,311 गाँव के तालाब (खरीफ़ → रबी → ज़ायद)",
+            "2. 1,311 गाँव के तालाब (खरीफ़ - रबी - ज़ायद)",
             "3. MWS इनफ्लो/आउटफ्लो व मयूरक्षी नहर",
             "4. 8-वर्षीय 10m इंडियासैट फसल चक्र (2017–2024)",
         ]
     )
-    slots = [
-        (70, 108, 865, 455),
-        (985, 108, 865, 455),
-        (70, 592, 865, 455),
-        (985, 592, 865, 455),
-    ]
     accents = [(234, 88, 12), (2, 132, 199), (8, 145, 178), (22, 163, 74)]
-    for idx, (src_name, (sx, sy, sw, sh), lbl, acc) in enumerate(zip(sources, slots, labels, accents)):
-        im = Image.open(MEDIA_DIR / src_name).convert("RGB")
-        iw, ih = im.size
-        if idx == 3:
-            crop_box = (int(iw * 0.19), int(ih * 0.08), int(iw * 0.72), int(ih * 0.88))
-        else:
-            crop_box = (int(iw * 0.20), int(ih * 0.08), int(iw * 0.96), int(ih * 0.88))
-        im_c = im.crop(crop_box).resize((sw, sh), Image.Resampling.LANCZOS)
-        bg.paste(im_c, (sx, sy))
-        d.rounded_rectangle((sx, sy, sx + sw, sy + sh), radius=12, fill=None, outline=(*acc, 255), width=4)
-        d.rounded_rectangle((sx + 14, sy + sh - 54, sx + sw - 14, sy + sh - 10), radius=10, fill=(15, 23, 42, 232), outline=(*acc, 220), width=2)
-        d.text((sx + 28, sy + sh - 47), lbl, font=f_lbl, fill=(248, 250, 252))
-    bg.convert("RGB").save(str(out_path))
+    for (sx, sy, sw, sh), lbl, acc in zip(MOSAIC_SLOTS, labels, accents):
+        d.rounded_rectangle((sx, sy, sx + sw, sy + sh), radius=12, fill=None, outline=(*acc, 255), width=5)
+        d.rounded_rectangle((sx + 14, sy + sh - 54, sx + sw - 14, sy + sh - 10), radius=10, fill=(15, 23, 42, 232), outline=(*acc, 225), width=2)
+        d.text((sx + 28, sy + sh - 47), lbl, font=f_lbl, fill=(248, 250, 252, 255))
+    bg.save(str(out_path))
 
 
 def render_install_card(lang: str, out_path: Path) -> None:
@@ -692,55 +700,55 @@ def render_install_card(lang: str, out_path: Path) -> None:
     f_badge = get_font(lang, 20, bold=True)
 
     title = "Install CoRE Stack Explorer in 30 Seconds" if lang == "en" else "30 सेकंड में कोर स्टैक एक्सप्लोरर इंस्टॉल करें"
-    sub = "Works on QGIS 3.28+ (Qt5) & QGIS 4.x (Qt6) · Zero Local Server · Zero pip Installs" if lang == "en" else "QGIS 3.28+ (Qt5) और QGIS 4.x (Qt6) पर तैयार · कोई लोकल सर्वर या pip इंस्टॉल नहीं"
+    sub = "Works on QGIS 3 & QGIS 4 · No Code · No Local Server · Zero Extra Packages" if lang == "en" else "QGIS 3 और QGIS 4 पर तैयार · बिना कोडिंग · कोई अतिरिक्त पैकेज नहीं"
     d.text((220, 62), title, font=f_title, fill=(248, 250, 252))
     d.text((220, 134), sub, font=f_sub, fill=(186, 230, 253))
 
     cards = (
         [
             (
-                "PENDING APPROVAL",
-                (217, 119, 6),
-                "Option 1: Official QGIS Portal",
-                "Submitted to QGIS Official Plugins Repository (0 security, Flake8 & Qt6 issues). Once approved, install directly inside QGIS Plugin Manager.",
+                "RECOMMENDED · 1-CLICK",
+                (15, 118, 110),
+                "Option 1: QGIS Plugin Manager",
+                "Open QGIS -> Plugins -> Manage and Install Plugins -> Search 'CoRE Stack Explorer' -> Click Install Plugin.",
                 "plugins.qgis.org/plugins/corestack_qgis",
             ),
             (
-                "LIVE NOW · RECOMMENDED",
-                (15, 118, 110),
-                "Option 2: Auto-Updating Repo XML",
-                "In QGIS -> Plugins -> Manage & Install -> Settings -> Add Repository URL below. Future updates arrive automatically!",
+                "GITHUB · AUTO-UPDATES",
+                (2, 132, 199),
+                "Option 2: Custom Repo XML",
+                "In QGIS -> Plugins -> Manage & Install -> Settings -> Add Repository URL below. New releases appear automatically!",
                 "raw.githubusercontent.com/amitportal/\nqgis-plugin-corestack/main/repo/plugins.xml",
             ),
             (
-                "LIVE NOW · 1-CLICK ZIP",
-                (2, 132, 199),
-                "Option 3: Direct ZIP Release",
-                "Download qgis-corestack-0.4.2.zip from GitHub Releases -> QGIS Plugins -> Install from ZIP -> Install Plugin.",
+                "GITHUB · OFFLINE ZIP",
+                (217, 119, 6),
+                "Option 3: Direct Release ZIP",
+                "Download the latest plugin ZIP from GitHub Releases -> QGIS Plugins -> Install from ZIP -> Install Plugin.",
                 "github.com/amitportal/qgis-plugin-corestack\n/releases/latest",
             ),
         ]
         if lang == "en"
         else [
             (
-                "अप्रूवल प्रक्रियाधीन",
-                (217, 119, 6),
-                "विकल्प 1: ऑफिशियल QGIS पोर्टल",
-                "ऑफिशियल QGIS प्लगइन पोर्टल पर सबमिट (0 सुरक्षा व Qt6 त्रुटियाँ)। अप्रूवल के बाद सीधे Plugin Manager से इंस्टॉल करें।",
+                "सबसे आसान · 1-क्लिक",
+                (15, 118, 110),
+                "विकल्प 1: QGIS प्लगइन मैनेजर",
+                "QGIS -> Plugins -> Manage and Install Plugins खोलें -> 'CoRE Stack Explorer' खोजें -> Install Plugin पर क्लिक करें।",
                 "plugins.qgis.org/plugins/corestack_qgis",
             ),
             (
-                "अभी लाइव · अनुशंसित",
-                (15, 118, 110),
-                "विकल्प 2: ऑटो-अपडेट रिपॉज़िटरी",
+                "गिटहब · ऑटो-अपडेट",
+                (2, 132, 199),
+                "विकल्प 2: कस्टम रिपॉज़िटरी XML",
                 "QGIS -> Plugins -> Manage & Install -> Settings -> Add Repository में नीचे दिया URL जोड़ें। नए अपडेट अपने-आप आएँगे!",
                 "raw.githubusercontent.com/amitportal/\nqgis-plugin-corestack/main/repo/plugins.xml",
             ),
             (
-                "अभी लाइव · 1-क्लिक ZIP",
-                (2, 132, 199),
-                "विकल्प 3: डायरेक्ट ZIP इंस्टॉल",
-                "GitHub Releases से qgis-corestack-0.4.2.zip डाउनलोड करें -> Plugins -> Install from ZIP चुनकर इंस्टॉल करें।",
+                "गिटहब · डायरेक्ट ZIP",
+                (217, 119, 6),
+                "विकल्प 3: रिलीज़ ZIP इंस्टॉल",
+                "GitHub Releases से लेटेस्ट प्लगइन ZIP डाउनलोड करें -> QGIS Plugins -> Install from ZIP चुनकर इंस्टॉल करें।",
                 "github.com/amitportal/qgis-plugin-corestack\n/releases/latest",
             ),
         ]
@@ -764,7 +772,6 @@ def render_install_card(lang: str, out_path: Path) -> None:
         _draw_rounded_box(d, (x0 + 22, y0 + ch - 108, x0 + cw - 22, y0 + ch - 24), 12, fill=(30, 41, 59, 255), outline=(71, 85, 105, 220), width=1)
         d.multiline_text((x0 + 34, y0 + ch - 90), url_txt, font=f_mono, fill=(125, 211, 252), spacing=8)
 
-    # Bottom toolbar callout strip showing cropped QGIS toolbar icons
     tb = Image.open(MEDIA_DIR / "01_explorer_overview.png").convert("RGB").crop((0, 0, 520, 52)).resize((580, 58), Image.Resampling.LANCZOS)
     _draw_rounded_box(d, (85, 830, WIDTH - 85, 975), 22, fill=(15, 23, 42, 235), outline=(56, 189, 248, 175), width=2)
     bg.paste(tb, (120, 874))
@@ -805,16 +812,16 @@ def render_outro_card(lang: str, out_path: Path) -> None:
 
     rows = (
         [
-            ("Official QGIS Plugins Portal (Pending Approval):", "https://plugins.qgis.org/plugins/corestack_qgis"),
+            ("Official QGIS Plugins Portal:", "https://plugins.qgis.org/plugins/corestack_qgis"),
             ("GitHub Showcase, Tutorial & Masalia Samples:", "https://github.com/amitportal/qgis-plugin-corestack"),
-            ("Auto-Updating QGIS Plugin Repo XML (Live Now):", "https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml"),
+            ("Auto-Updating QGIS Plugin Repo XML:", "https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml"),
             ("Open CoRE Stack Platform & STAC Catalog:", "https://core-stack.org"),
         ]
         if lang == "en"
         else [
-            ("ऑफिशियल QGIS प्लगइन पोर्टल (अप्रूवल प्रक्रियाधीन):", "https://plugins.qgis.org/plugins/corestack_qgis"),
+            ("ऑफिशियल QGIS प्लगइन पोर्टल:", "https://plugins.qgis.org/plugins/corestack_qgis"),
             ("गिटहब शोकेस, ट्यूटोरियल व मासलिया सैंपल:", "https://github.com/amitportal/qgis-plugin-corestack"),
-            ("ऑटो-अपडेट QGIS रिपॉज़िटरी XML (अभी लाइव):", "https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml"),
+            ("ऑटो-अपडेट QGIS रिपॉज़िटरी XML:", "https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml"),
             ("ओपन कोर स्टैक प्लेटफ़ॉर्म व स्टैक कैटलॉग:", "https://core-stack.org"),
         ]
     )
@@ -854,7 +861,7 @@ def render_top_pill_overlay(lang: str, pill_text: str, out_path: Path) -> None:
 
 
 def render_thumbnail(lang: str, out_path: Path) -> None:
-    """High-CTR 1280x720 YouTube thumbnail built from 4 vivid Masalia plates + CoRE Stack logo."""
+    """High-CTR evergreen 1280x720 YouTube thumbnail from 4 vivid Masalia plates + CoRE Stack logo."""
     tw, th = 1280, 720
     canvas = Image.new("RGBA", (tw, th), (10, 22, 40, 255))
     tiles = [
@@ -869,7 +876,6 @@ def render_thumbnail(lang: str, out_path: Path) -> None:
         c = im.crop((int(iw * fx0), int(ih * fy0), int(iw * fx1), int(ih * fy1))).resize((dw, dh), Image.Resampling.LANCZOS)
         canvas.paste(c, (dx, dy))
 
-    # Crisp dividing crosshairs + dark translucent center banner for pop!
     ov = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
     od = ImageDraw.Draw(ov)
     od.line([(640, 0), (640, th)], fill=(15, 23, 42, 235), width=6)
@@ -885,9 +891,11 @@ def render_thumbnail(lang: str, out_path: Path) -> None:
     f_big = get_font(lang, 78 if lang == "en" else 68, bold=True)
     f_sub = get_font(lang, 33 if lang == "en" else 31, bold=True)
 
-    kicker = "FREE QGIS PLUGIN (v0.4.2) · FULL TUTORIAL" if lang == "en" else "मुफ्त QGIS प्लगइन (v0.4.2) · हिंदी ट्यूटोरियल"
-    _draw_rounded_box(d, (340, 212, 1085 if lang == "en" else 1085, 266), 24, fill=(15, 118, 110, 255))
-    d.text((366, 220), kicker, font=f_kicker, fill=(255, 255, 255))
+    kicker = "FREE QGIS PLUGIN · FULL TUTORIAL" if lang == "en" else "मुफ्त QGIS प्लगइन · हिंदी ट्यूटोरियल"
+    bb_k = d.textbbox((0, 0), kicker, font=f_kicker)
+    kw = (bb_k[2] - bb_k[0]) + 56
+    _draw_rounded_box(d, (340, 212, 340 + kw, 266), 24, fill=(15, 118, 110, 255))
+    d.text((368, 220), kicker, font=f_kicker, fill=(255, 255, 255))
 
     headline = "CoRE Stack in QGIS" if lang == "en" else "QGIS में CoRE Stack"
     d.text((340, 282), headline, font=f_big, fill=(255, 255, 255))
@@ -900,9 +908,9 @@ def render_thumbnail(lang: str, out_path: Path) -> None:
     d.text((340, 405), subline, font=f_sub, fill=(253, 224, 71))
 
     tag = (
-        "720+ Indian Blocks · Zero Server · Gram Sabha Print Maps"
+        "Open India Watershed Data · No Code · Gram Sabha Maps"
         if lang == "en"
-        else "720+ भारतीय ब्लॉक · बिना सर्वर · ग्राम सभा प्रिंट मैप्स"
+        else "ओपन भारतीय वॉटरशेड डेटा · बिना कोडिंग · ग्राम सभा मैप्स"
     )
     d.text((340, 466), tag, font=get_font(lang, 27, bold=False), fill=(224, 242, 254))
     canvas.convert("RGB").save(str(out_path))
@@ -925,23 +933,36 @@ async def synthesize_beat_audio(
     rate: str,
     mp3_path: Path,
 ) -> Tuple[float, List[Tuple[float, float, str]]]:
-    """Synthesize narration MP3 and return (duration_sec, [(start, end, chunk_text), ...])."""
-    comm = edge_tts.Communicate(text, voice=voice, rate=rate)
     word_events: List[Tuple[float, float, str]] = []
-    with open(mp3_path, "wb") as f:
-        async for chunk in comm.stream():
-            ctype = chunk.get("type")
-            if ctype == "audio":
-                f.write(chunk["data"])
-            elif ctype in ("WordBoundary", "SentenceBoundary"):
-                start_s = float(chunk.get("offset", 0)) / 10_000_000.0
-                dur_s = float(chunk.get("duration", 0)) / 10_000_000.0
-                txt = str(chunk.get("text") or "").strip()
-                if txt:
-                    word_events.append((start_s, start_s + max(0.08, dur_s), txt))
+    last_err: Optional[Exception] = None
+    for attempt in range(1, 6):
+        word_events = []
+        try:
+            comm = edge_tts.Communicate(text, voice=voice, rate=rate)
+            with open(mp3_path, "wb") as f:
+                async for chunk in comm.stream():
+                    ctype = chunk.get("type")
+                    if ctype == "audio":
+                        f.write(chunk["data"])
+                    elif ctype in ("WordBoundary", "SentenceBoundary"):
+                        start_s = float(chunk.get("offset", 0)) / 10_000_000.0
+                        dur_s = float(chunk.get("duration", 0)) / 10_000_000.0
+                        txt = str(chunk.get("text") or "").strip()
+                        if txt:
+                            word_events.append((start_s, start_s + max(0.08, dur_s), txt))
+            if mp3_path.is_file() and mp3_path.stat().st_size > 1000:
+                last_err = None
+                break
+        except Exception as exc:
+            last_err = exc
+            wait_s = 2.0 * attempt
+            print(f"    edge-tts retry {attempt}/5 after {wait_s:.0f}s ({type(exc).__name__})")
+            await asyncio.sleep(wait_s)
+    if last_err is not None:
+        raise last_err
+    await asyncio.sleep(0.35)  # gentle pacing between TTS calls to avoid rate limits
     dur = _media_duration(mp3_path)
-    # Group word boundaries into clean ~10-word caption lines (or fall back to sentence splits)
-    captions: List[Tuple[float, float, str]] = []
+    raw_cues: List[Tuple[float, float, str]] = []
     if word_events:
         buf_words: List[str] = []
         seg_start = word_events[0][0]
@@ -953,27 +974,179 @@ async def synthesize_beat_audio(
             seg_end = we
             joined = " ".join(buf_words)
             if len(buf_words) >= 11 or len(joined) >= 68 or wt.endswith((".", "!", "?", "।", "—")):
-                captions.append((seg_start, seg_end, joined))
+                raw_cues.append((seg_start, seg_end, joined))
                 buf_words = []
         if buf_words:
-            captions.append((seg_start, seg_end, " ".join(buf_words)))
+            raw_cues.append((seg_start, seg_end, " ".join(buf_words)))
     else:
-        # Clean proportional fallback if voice emits no WordBoundary events
         sents = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", text) if s.strip()]
         total_chars = max(1, sum(len(s) for s in sents))
         t_cur = 0.0
         for s in sents:
             sd = dur * (len(s) / total_chars)
-            captions.append((t_cur, t_cur + sd, s))
+            raw_cues.append((t_cur, t_cur + sd, s))
             t_cur += sd
-    return dur, captions
+
+    # Sub-split long sentences (edge-tts emits SentenceBoundary events) into snappy
+    # 1-to-2-line subtitle chunks (~11-16 words / <= 92 chars) with smooth proportional timing!
+    captions: List[Tuple[float, float, str]] = []
+    for cs, ce, ctxt in raw_cues:
+        words = ctxt.split()
+        if len(ctxt) <= 96 and len(words) <= 16:
+            captions.append((cs, ce, ctxt))
+            continue
+        chunks: List[str] = []
+        cur: List[str] = []
+        for w in words:
+            cand = " ".join(cur + [w])
+            if cur and (len(cand) > 90 or len(cur) >= 14):
+                chunks.append(" ".join(cur))
+                cur = [w]
+            else:
+                cur.append(w)
+        if cur:
+            # Merge tiny trailing orphan (< 4 words) into previous chunk if reasonable
+            if len(cur) < 4 and chunks and len(chunks[-1]) + len(" ".join(cur)) < 112:
+                chunks[-1] = chunks[-1] + " " + " ".join(cur)
+            else:
+                chunks.append(" ".join(cur))
+        tot_len = max(1, sum(len(ch) for ch in chunks))
+        span = max(0.3, ce - cs)
+        t_p = cs
+        for ch in chunks:
+            ch_d = span * (len(ch) / float(tot_len))
+            captions.append((t_p, t_p + ch_d, ch))
+            t_p += ch_d
+    # Prevent microscopic overlaps between consecutive cues so burned pills switch crisply
+    cleaned: List[Tuple[float, float, str]] = []
+    for idx_c, (cs, ce, ctxt) in enumerate(captions):
+        if cleaned and cs < cleaned[-1][1]:
+            cs = cleaned[-1][1]
+        if idx_c + 1 < len(captions) and ce > captions[idx_c + 1][0]:
+            ce = max(cs + 0.15, captions[idx_c + 1][0] - 0.02)
+        if ce <= cs + 0.08:
+            ce = cs + 0.25
+        cleaned.append((cs, ce, ctxt))
+    return dur, cleaned
+
+
+def _wrap_balanced(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.FreeTypeFont, max_w: int) -> List[str]:
+    """Wrap into 1 line if it fits, or 2 visually balanced lines (never leaving a 1-word orphan)."""
+    bb = draw.textbbox((0, 0), text, font=font)
+    if (bb[2] - bb[0]) <= max_w:
+        return [text]
+    words = text.split()
+    if len(words) <= 2:
+        return _wrap_text(draw, text, font, max_w)
+    # Try splitting cleanly into 2 balanced lines near the midpoint
+    best_split = None
+    best_score = 10**9
+    for k in range(1, len(words)):
+        l1 = " ".join(words[:k])
+        l2 = " ".join(words[k:])
+        w1 = draw.textbbox((0, 0), l1, font=font)[2]
+        w2 = draw.textbbox((0, 0), l2, font=font)[2]
+        if w1 <= max_w and w2 <= max_w:
+            score = abs(w1 - w2)
+            if score < best_score:
+                best_score = score
+                best_split = [l1, l2]
+    if best_split is not None:
+        return best_split
+    return _wrap_text(draw, text, font, max_w)
+
+
+def render_subtitle_strip_png(lang: str, text: str, out_path: Path) -> Tuple[int, int]:
+    """Render a sleek centered translucent rounded-pill subtitle banner (RGBA PNG).
+
+    Uses Pillow + HarfBuzz/raqm + Segoe UI / Nirmala UI so English & Devanagari
+    matras/conjuncts render cleanly with zero libass fontconfig issues.
+    Returns (strip_width, strip_height).
+    """
+    f = get_font(lang, 29 if lang == "en" else 28, bold=True)
+    max_text_w = 1460
+    tmp = Image.new("RGBA", (WIDTH, 220), (0, 0, 0, 0))
+    d = ImageDraw.Draw(tmp, "RGBA")
+    lines = _wrap_balanced(d, text, f, max_text_w)
+    if len(lines) > 2:
+        f = get_font(lang, 25, bold=True)
+        lines = _wrap_balanced(d, text, f, 1540)
+    line_heights: List[int] = []
+    line_widths: List[int] = []
+    for ln in lines:
+        bb = d.textbbox((0, 0), ln, font=f)
+        line_widths.append(bb[2] - bb[0])
+        line_heights.append(bb[3] - bb[1])
+
+    pad_x = 34
+    pad_y = 12
+    line_gap = 8
+    box_w = min(WIDTH - 100, max(line_widths) + 2 * pad_x)
+    content_h = sum(line_heights) + line_gap * max(0, len(lines) - 1)
+    box_h = content_h + 2 * pad_y + 6
+
+    strip = Image.new("RGBA", (WIDTH, box_h + 8), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(strip, "RGBA")
+    bx0 = (WIDTH - box_w) // 2
+    by0 = 4
+    sd.rounded_rectangle(
+        (bx0, by0, bx0 + box_w, by0 + box_h),
+        radius=16,
+        fill=(10, 18, 32, 208),
+        outline=(255, 255, 255, 58),
+        width=2,
+    )
+    y_cur = by0 + pad_y
+    for ln, lw, lh in zip(lines, line_widths, line_heights):
+        lx = (WIDTH - lw) // 2
+        sd.text((lx + 1, y_cur + 2), ln, font=f, fill=(0, 0, 0, 180))
+        sd.text((lx, y_cur), ln, font=f, fill=(248, 250, 252, 255))
+        y_cur += lh + line_gap
+    strip.save(str(out_path))
+    return strip.size
+
+
+def _burn_subtitles_onto_segment(
+    src_mp4: Path,
+    cues: List[Tuple[float, float, str]],
+    lang: str,
+    work_dir: Path,
+    prefix: str,
+    bottom_y: int,
+    out_mp4: Path,
+) -> None:
+    """Overlay timed translucent Pillow subtitle strips onto a segment MP4."""
+    if not cues:
+        shutil.copy2(src_mp4, out_mp4)
+        return
+    inputs: List[str] = ["-i", str(src_mp4)]
+    f_parts: List[str] = []
+    prev = "0:v"
+    for i, (cs, ce, ctxt) in enumerate(cues):
+        spng = work_dir / f"{prefix}_sub_{i:02d}.png"
+        _, sh = render_subtitle_strip_png(lang, ctxt, spng)
+        y_pos = max(20, bottom_y - sh)
+        inputs += ["-i", str(spng)]
+        nxt = f"s{i}"
+        f_parts.append(
+            f"[{prev}][{i + 1}:v]overlay=0:{y_pos}:enable='between(t,{cs:.3f},{ce:.3f})'[{nxt}]"
+        )
+        prev = nxt
+    f_parts.append(f"[{prev}]format=yuv420p[vout]")
+    _run_ffmpeg([
+        *inputs,
+        "-filter_complex", ";".join(f_parts),
+        "-map", "[vout]",
+        "-r", str(FPS),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-an",
+        str(out_mp4),
+    ])
 
 
 def _generate_ambient_bed(wav_path: Path, total_sec: float, sr: int = 48000) -> None:
     """Create a warm, ultra-subtle copyright-free ambient acoustic pad (ducked cleanly under voice)."""
     n_samples = int(math.ceil(total_sec * sr))
     t = np.arange(n_samples, dtype=np.float32) / float(sr)
-    # Gentle Indian-inspired pentatonic / fifths progression (C3-G3-D4-E4-A3) shifting every 8 seconds
     chords = [
         (130.81, 196.00, 293.66, 329.63),  # Cadd9
         (146.83, 220.00, 293.66, 369.99),  # Dadd9
@@ -993,17 +1166,14 @@ def _generate_ambient_bed(wav_path: Path, total_sec: float, sr: int = 48000) -> 
         for k, fr in enumerate(freqs):
             w = 0.30 if k < 2 else 0.16
             pad += w * np.sin(2.0 * np.pi * fr * tb) + (w * 0.25) * np.sin(2.0 * np.pi * (fr * 2.0) * tb)
-        # Subtle slow breathing LFO
         lfo = 0.85 + 0.15 * np.sin(2.0 * np.pi * 0.125 * tb)
         sig[i0:i1] = pad * env * lfo
 
-    # Global 2s fade-in and 3s fade-out
     fi = min(n_samples, int(2.0 * sr))
     fo = min(n_samples, int(3.0 * sr))
     sig[:fi] *= np.linspace(0.0, 1.0, fi, dtype=np.float32)
     sig[-fo:] *= np.linspace(1.0, 0.0, fo, dtype=np.float32)
 
-    # Normalize gently to quiet -26 dBFS underscore level
     peak = float(np.max(np.abs(sig))) or 1.0
     sig = (sig / peak) * 0.055
     pcm = np.clip(sig * 32767.0, -32767, 32767).astype(np.int16)
@@ -1033,7 +1203,7 @@ def _fmt_chapter_ts(sec: float) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Video Segment Rendering & Final Assembly
+# Single-Pass Video Segment Renderers (Including Opening Hook Reel & Live 2x2 Mosaic!)
 # ---------------------------------------------------------------------------
 def _run_ffmpeg(args: List[str]) -> None:
     res = subprocess.run([FFMPEG, "-y", *args], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
@@ -1041,23 +1211,31 @@ def _run_ffmpeg(args: List[str]) -> None:
         raise RuntimeError(f"ffmpeg failed:\n{' '.join(args)}\n{res.stderr[-1500:]}")
 
 
-def _render_still_video(img_path: Path, dur: float, out_mp4: Path, ken_burns: bool = False) -> None:
-    frames = max(30, int(round(dur * FPS)))
-    if ken_burns:
-        vf = (
-            f"scale=2048:1152:force_original_aspect_ratio=decrease,"
-            f"pad=2048:1152:(ow-iw)/2:(oh-ih)/2:color=#0f172a,"
-            f"zoompan=z='min(1.06,1+0.00018*on)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={WIDTH}x{HEIGHT}:fps={FPS},"
-            f"format=yuv420p"
-        )
-    else:
-        vf = (
-            f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
-            f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=#0f172a,fps={FPS},format=yuv420p"
-        )
+def _fade_clause(dur: float, fade_in: float, fade_out: float) -> str:
+    parts = []
+    if fade_in > 0.0:
+        parts.append(f"fade=t=in:st=0:d={fade_in:.2f}")
+    if fade_out > 0.0:
+        st_out = max(0.0, dur - fade_out)
+        parts.append(f"fade=t=out:st={st_out:.3f}:d={fade_out:.2f}")
+    return ("," + ",".join(parts)) if parts else ""
+
+
+def _render_still_video(
+    img_path: Path,
+    dur: float,
+    out_mp4: Path,
+    fade_in: float = 0.0,
+    fade_out: float = 0.0,
+) -> None:
+    fc = (
+        f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
+        f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=#0f172a,fps={FPS}"
+        f"{_fade_clause(dur, fade_in, fade_out)},format=yuv420p"
+    )
     _run_ffmpeg([
         "-loop", "1", "-t", f"{dur:.3f}", "-i", str(img_path),
-        "-vf", vf, "-t", f"{dur:.3f}", "-r", str(FPS),
+        "-vf", fc, "-t", f"{dur:.3f}", "-r", str(FPS),
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-an",
         str(out_mp4),
     ])
@@ -1069,6 +1247,8 @@ def _render_timed_clip(
     out_mp4: Path,
     loop_clip: bool,
     pill_png: Optional[Path],
+    fade_in: float = 0.0,
+    fade_out: float = 0.0,
 ) -> None:
     src_dur = max(0.5, _media_duration(src_mp4))
     scale_pad = (
@@ -1076,20 +1256,19 @@ def _render_timed_clip(
         f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=white"
     )
     if loop_clip or target_dur > src_dur * 1.48:
-        # Seamless loop at native smooth speed, trimmed to target_dur
         inputs = ["-stream_loop", "-1", "-i", str(src_mp4)]
         vcore = f"[0:v]{scale_pad},fps={FPS},trim=0:{target_dur:.3f},setpts=PTS-STARTPTS[base]"
     else:
-        # Stretch/compress gently so full animation completes cleanly across narration!
         pts_factor = target_dur / src_dur
         inputs = ["-i", str(src_mp4)]
         vcore = f"[0:v]{scale_pad},setpts=({pts_factor:.5f})*PTS,fps={FPS},trim=0:{target_dur:.3f},setpts=PTS-STARTPTS[base]"
 
+    f_str = _fade_clause(target_dur, fade_in, fade_out)
     if pill_png is not None:
         inputs += ["-loop", "1", "-t", f"{target_dur:.3f}", "-i", str(pill_png)]
-        fc = f"{vcore};[base][1:v]overlay=0:0:shortest=1,format=yuv420p[vout]"
+        fc = f"{vcore};[base][1:v]overlay=0:0:shortest=1{f_str},format=yuv420p[vout]"
     else:
-        fc = f"{vcore};[base]format=yuv420p[vout]"
+        fc = f"{vcore};[base]null{f_str},format=yuv420p[vout]"
 
     _run_ffmpeg([
         *inputs,
@@ -1101,18 +1280,162 @@ def _render_timed_clip(
     ])
 
 
-def _concat_two_videos(v1: Path, v2: Path, out_mp4: Path, xfade: float = 0.35) -> None:
+def _concat_two_videos(
+    v1: Path,
+    v2: Path,
+    out_mp4: Path,
+    xfade: float = 0.35,
+    fade_in: float = 0.0,
+    fade_out: float = 0.0,
+) -> None:
     d1 = _media_duration(v1)
+    d2 = _media_duration(v2)
     offset = max(0.1, d1 - xfade)
+    tot = max(0.5, d1 + d2 - xfade)
+    f_str = _fade_clause(tot, fade_in, fade_out)
     _run_ffmpeg([
         "-i", str(v1), "-i", str(v2),
-        "-filter_complex", f"[0:v][1:v]xfade=transition=fade:duration={xfade:.2f}:offset={offset:.3f},format=yuv420p[v]",
+        "-filter_complex",
+        f"[0:v]fps={FPS},settb=1/30000,format=yuv420p[a];"
+        f"[1:v]fps={FPS},settb=1/30000,format=yuv420p[b];"
+        f"[a][b]xfade=transition=fade:duration={xfade:.2f}:offset={offset:.3f}{f_str},format=yuv420p[v]",
         "-map", "[v]", "-r", str(FPS),
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-an",
         str(out_mp4),
     ])
 
 
+def _render_hook_reel_then_intro(
+    clip_names: List[str],
+    intro_png: Path,
+    pill_png: Optional[Path],
+    target_dur: float,
+    out_mp4: Path,
+    fade_in: float = 0.30,
+    fade_out: float = 0.22,
+) -> None:
+    """Open right at 0:00 with rapid-cut energetic live animations, then dissolve cleanly into the CoRE Stack Title Card!"""
+    intro_hold = min(10.5, max(7.5, target_dur * 0.34))
+    n_clips = len(clip_names)
+    xf = 0.28
+    # Exact duration math: n_clips teaser segments + 1 intro card with n_clips crossfades of xf
+    total_clips_budget = (target_dur - intro_hold) + n_clips * xf
+    per_clip = max(2.4, total_clips_budget / float(n_clips))
+
+    teaser_starts = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    inputs: List[str] = []
+    f_parts: List[str] = []
+    for i, cname in enumerate(clip_names):
+        src = MEDIA_DIR / cname
+        ss = teaser_starts[i] if i < len(teaser_starts) else 0.0
+        if ss > 0.0:
+            inputs += ["-ss", f"{ss:.2f}", "-i", str(src)]
+        else:
+            inputs += ["-stream_loop", "-1", "-i", str(src)]
+        spd = 0.68 if cname.startswith(("anim_01", "anim_02", "anim_03", "anim_04", "anim_05", "anim_06")) else 1.0
+        # Normalize fps, pad safely if any clip ends slightly short, trim to exact per_clip & match timebase!
+        f_parts.append(
+            f"[{i}:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
+            f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=white,"
+            f"setpts=(PTS-STARTPTS)*{spd:.2f},fps={FPS},tpad=stop_mode=clone:stop_duration=4,"
+            f"trim=0:{per_clip:.3f},setpts=PTS-STARTPTS,settb=1/30000,format=yuv420p[c{i}]"
+        )
+
+    prev = "c0"
+    cur_len = per_clip
+    for i in range(1, n_clips):
+        nxt = f"m{i}"
+        off = max(0.1, cur_len - xf)
+        f_parts.append(f"[{prev}][c{i}]xfade=transition=fade:duration={xf:.2f}:offset={off:.3f}[{nxt}]")
+        prev = nxt
+        cur_len = off + per_clip
+
+    intro_idx = n_clips
+    inputs += ["-loop", "1", "-t", f"{intro_hold + 0.5:.3f}", "-i", str(intro_png)]
+    f_parts.append(
+        f"[{intro_idx}:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
+        f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=#0f172a,fps={FPS},"
+        f"trim=0:{intro_hold:.3f},setpts=PTS-STARTPTS,settb=1/30000,format=yuv420p[intro]"
+    )
+
+    if pill_png is not None:
+        pill_idx = n_clips + 1
+        inputs += ["-loop", "1", "-t", f"{cur_len + 0.5:.3f}", "-i", str(pill_png)]
+        f_parts.append(
+            f"[{prev}][{pill_idx}:v]overlay=0:0:shortest=1,fps={FPS},settb=1/30000,format=yuv420p[reel]"
+        )
+        reel_lbl = "reel"
+    else:
+        reel_lbl = prev
+
+    final_off = max(0.1, cur_len - xf)
+    f_str = _fade_clause(target_dur, fade_in, fade_out)
+    f_parts.append(
+        f"[{reel_lbl}][intro]xfade=transition=fade:duration={xf:.2f}:offset={final_off:.3f},"
+        f"trim=0:{target_dur:.3f},setpts=PTS-STARTPTS{f_str},format=yuv420p[vout]"
+    )
+
+    _run_ffmpeg([
+        *inputs,
+        "-filter_complex", ";".join(f_parts),
+        "-map", "[vout]",
+        "-t", f"{target_dur:.3f}", "-r", str(FPS),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-an",
+        str(out_mp4),
+    ])
+    got = _media_duration(out_mp4)
+    if abs(got - target_dur) > 0.6:
+        raise RuntimeError(f"Hook reel duration mismatch: expected {target_dur:.2f}s, got {got:.2f}s")
+
+
+def _render_animated_mosaic(
+    clip_names: List[str],
+    frame_overlay_png: Path,
+    target_dur: float,
+    out_mp4: Path,
+    fade_in: float = 0.22,
+    fade_out: float = 0.22,
+) -> None:
+    """Animate ALL FOUR Masalia showcase videos LIVE simultaneously in a 2x2 grid inside the branded frame!"""
+    # Crop boxes matching our clean map area inside each 1920x1080 clip (skip left legend & bottom HUD)
+    crop_fracs = [
+        (0.23, 0.08, 0.74, 0.80),  # anim_02 Runoff
+        (0.23, 0.08, 0.74, 0.80),  # anim_06 Waterbodies
+        (0.23, 0.08, 0.73, 0.80),  # anim_08 MWS In/Out
+        (0.23, 0.08, 0.48, 0.80),  # anim_09 8-Year 10m Crop Cycles (skip left legend & right dock)
+    ]
+    inputs: List[str] = []
+    f_parts: List[str] = [f"color=c=#0f172a:s={WIDTH}x{HEIGHT}:r={FPS}:d={target_dur:.3f}[bg0]"]
+
+    prev = "bg0"
+    for i, (cname, (sx, sy, sw, sh), (fx, fy, fw, fh)) in enumerate(zip(clip_names, MOSAIC_SLOTS, crop_fracs)):
+        inputs += ["-stream_loop", "-1", "-i", str(MEDIA_DIR / cname)]
+        f_parts.append(
+            f"[{i}:v]crop=iw*{fw:.3f}:ih*{fh:.3f}:iw*{fx:.3f}:ih*{fy:.3f},"
+            f"scale={sw}:{sh}:flags=lanczos,fps={FPS},trim=0:{target_dur:.3f},setpts=PTS-STARTPTS[t{i}]"
+        )
+        nxt = f"bg{i + 1}"
+        f_parts.append(f"[{prev}][t{i}]overlay={sx}:{sy}:shortest=1[{nxt}]")
+        prev = nxt
+
+    ov_idx = len(clip_names)
+    inputs += ["-loop", "1", "-t", f"{target_dur:.3f}", "-i", str(frame_overlay_png)]
+    f_str = _fade_clause(target_dur, fade_in, fade_out)
+    f_parts.append(f"[{prev}][{ov_idx}:v]overlay=0:0:shortest=1{f_str},format=yuv420p[vout]")
+
+    _run_ffmpeg([
+        *inputs,
+        "-filter_complex", ";".join(f_parts),
+        "-map", "[vout]",
+        "-t", f"{target_dur:.3f}", "-r", str(FPS),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-an",
+        str(out_mp4),
+    ])
+
+
+# ---------------------------------------------------------------------------
+# Full Language Build Pipeline
+# ---------------------------------------------------------------------------
 async def build_language_video(
     lang: str,
     voice: str,
@@ -1123,15 +1446,14 @@ async def build_language_video(
     lang_work = work_dir / lang
     lang_work.mkdir(parents=True, exist_ok=True)
 
-    # Pre-render static branded cards & thumbnail
     intro_png = lang_work / "card_intro.png"
-    mosaic_png = lang_work / "card_mosaic.png"
+    mosaic_ov_png = lang_work / "mosaic_frame_overlay.png"
     install_png = lang_work / "card_install.png"
     outro_png = lang_work / "card_outro.png"
     thumb_png = out_dir / f"thumbnail_{lang.upper()}_1280x720.png"
 
     render_intro_card(lang, intro_png)
-    render_mosaic_card(lang, BEATS[1].sources, mosaic_png)
+    render_mosaic_frame_overlay(lang, mosaic_ov_png)
     render_install_card(lang, install_png)
     render_outro_card(lang, outro_png)
     render_thumbnail(lang, thumb_png)
@@ -1141,20 +1463,19 @@ async def build_language_video(
     beat_durs: List[float] = []
     beat_captions: List[List[Tuple[float, float, str]]] = []
     beat_audio_lead = 0.25
-    beat_audio_tail = 0.55
+    beat_audio_tail = 0.50
 
-    print(f"\n=== Building [{lang.upper()}] YouTube Tutorial with voice '{voice}' ===")
+    print(f"\n=== Building [{lang.upper()}] Evergreen YouTube Tutorial with voice '{voice}' ===")
+    n_beats = len(BEATS)
     for idx, beat in enumerate(BEATS):
         text = beat.narration_en if lang == "en" else beat.narration_hi
         pill_txt = beat.pill_en if lang == "en" else beat.pill_hi
         raw_mp3 = lang_work / f"{beat.beat_id}_voice.mp3"
         audio_dur, caps = await synthesize_beat_audio(text, voice=voice, rate=rate, mp3_path=raw_mp3)
 
-        # Target visual segment duration (give final outro card +3.5 s hold at end!)
         extra_tail = 3.2 if beat.beat_id == "17_planning_to_print_and_outro" else beat_audio_tail
         seg_dur = round(beat_audio_lead + audio_dur + extra_tail, 3)
 
-        # Pad voice track to exact seg_dur (leading silence + voice + trailing silence) as 48kHz stereo WAV
         padded_wav = lang_work / f"{beat.beat_id}_padded.wav"
         _run_ffmpeg([
             "-i", str(raw_mp3),
@@ -1168,25 +1489,43 @@ async def build_language_video(
             pill_png = lang_work / f"{beat.beat_id}_pill.png"
             render_top_pill_overlay(lang, pill_txt, pill_png)
 
+        fi = 0.30 if idx == 0 else 0.20
+        fo = 0.55 if idx == n_beats - 1 else 0.20
+
+        shifted_caps = [(s + beat_audio_lead, e + beat_audio_lead, t) for s, e, t in caps]
+
+        # Burn crisp translucent rounded-pill subtitles onto the segment!
+        # Position cleanly above the bottom telemetry HUD (y=968) on map/QGIS clips,
+        # and cleanly in the lower margin (y=1058) on branded cards & mosaic!
+        sub_bottom_y = (
+            1068
+            if beat.visual_kind in ("card_install", "animated_mosaic")
+            else 968
+        )
+        raw_seg_mp4 = lang_work / f"{beat.beat_id}_raw.mp4"
         seg_mp4 = lang_work / f"{beat.beat_id}_seg.mp4"
-        if beat.visual_kind == "card_intro":
-            _render_still_video(intro_png, seg_dur, seg_mp4, ken_burns=False)
-        elif beat.visual_kind == "card_mosaic":
-            _render_still_video(mosaic_png, seg_dur, seg_mp4, ken_burns=False)
+        if beat.visual_kind == "hook_reel_then_intro":
+            _render_hook_reel_then_intro(
+                beat.sources, intro_png, pill_png, seg_dur, raw_seg_mp4, fade_in=fi, fade_out=fo
+            )
+        elif beat.visual_kind == "animated_mosaic":
+            _render_animated_mosaic(
+                beat.sources, mosaic_ov_png, seg_dur, raw_seg_mp4, fade_in=fi, fade_out=fo
+            )
         elif beat.visual_kind == "card_install":
-            _render_still_video(install_png, seg_dur, seg_mp4, ken_burns=False)
+            _render_still_video(install_png, seg_dur, raw_seg_mp4, fade_in=fi, fade_out=fo)
         elif beat.visual_kind == "still_pair":
             d_a = seg_dur * 0.56
             d_b = seg_dur - d_a + 0.35
             tmp_a = lang_work / f"{beat.beat_id}_a.mp4"
             tmp_b = lang_work / f"{beat.beat_id}_b.mp4"
-            _render_still_video(MEDIA_DIR / beat.sources[0], d_a, tmp_a, ken_burns=False)
-            _render_still_video(MEDIA_DIR / beat.sources[1], d_b, tmp_b, ken_burns=False)
+            _render_still_video(MEDIA_DIR / beat.sources[0], d_a, tmp_a)
+            _render_still_video(MEDIA_DIR / beat.sources[1], d_b, tmp_b)
             tmp_m = lang_work / f"{beat.beat_id}_merged.mp4"
             _concat_two_videos(tmp_a, tmp_b, tmp_m, xfade=0.35)
-            _render_timed_clip(tmp_m, seg_dur, seg_mp4, loop_clip=False, pill_png=pill_png)
+            _render_timed_clip(tmp_m, seg_dur, raw_seg_mp4, loop_clip=False, pill_png=pill_png, fade_in=fi, fade_out=fo)
         elif beat.visual_kind == "clip":
-            _render_timed_clip(MEDIA_DIR / beat.sources[0], seg_dur, seg_mp4, loop_clip=beat.loop_clip, pill_png=pill_png)
+            _render_timed_clip(MEDIA_DIR / beat.sources[0], seg_dur, raw_seg_mp4, loop_clip=beat.loop_clip, pill_png=pill_png, fade_in=fi, fade_out=fo)
         elif beat.visual_kind == "clip_pair":
             d_a = seg_dur * 0.52
             d_b = seg_dur - d_a + 0.35
@@ -1194,45 +1533,38 @@ async def build_language_video(
             tmp_b = lang_work / f"{beat.beat_id}_b.mp4"
             _render_timed_clip(MEDIA_DIR / beat.sources[0], d_a, tmp_a, loop_clip=False, pill_png=pill_png)
             _render_timed_clip(MEDIA_DIR / beat.sources[1], d_b, tmp_b, loop_clip=False, pill_png=pill_png)
-            _concat_two_videos(tmp_a, tmp_b, seg_mp4, xfade=0.35)
+            _concat_two_videos(tmp_a, tmp_b, raw_seg_mp4, xfade=0.35, fade_in=fi, fade_out=fo)
         elif beat.visual_kind == "clip_then_outro":
             outro_hold = 6.5
             d_clip = max(8.0, seg_dur - outro_hold + 0.40)
             tmp_a = lang_work / f"{beat.beat_id}_a.mp4"
             tmp_b = lang_work / f"{beat.beat_id}_b.mp4"
             _render_timed_clip(MEDIA_DIR / beat.sources[0], d_clip, tmp_a, loop_clip=False, pill_png=pill_png)
-            _render_still_video(outro_png, outro_hold, tmp_b, ken_burns=False)
-            _concat_two_videos(tmp_a, tmp_b, seg_mp4, xfade=0.40)
+            _render_still_video(outro_png, outro_hold, tmp_b)
+            _concat_two_videos(tmp_a, tmp_b, raw_seg_mp4, xfade=0.40, fade_in=fi, fade_out=fo)
         else:
             raise ValueError(f"Unknown visual_kind: {beat.visual_kind}")
+
+        _burn_subtitles_onto_segment(
+            raw_seg_mp4,
+            shifted_caps,
+            lang=lang,
+            work_dir=lang_work,
+            prefix=beat.beat_id,
+            bottom_y=sub_bottom_y,
+            out_mp4=seg_mp4,
+        )
 
         actual_v_dur = _media_duration(seg_mp4)
         beat_videos.append(seg_mp4)
         beat_audios.append(padded_wav)
         beat_durs.append(actual_v_dur)
-        beat_captions.append([(s + beat_audio_lead, e + beat_audio_lead, t) for s, e, t in caps])
-        print(f"  [{idx + 1:02d}/{len(BEATS)}] {beat.beat_id:30s} voice={audio_dur:5.2f}s  seg={actual_v_dur:5.2f}s")
+        beat_captions.append(shifted_caps)
+        print(f"  [{idx + 1:02d}/{n_beats}] {beat.beat_id:30s} voice={audio_dur:5.2f}s  seg={actual_v_dur:5.2f}s  cues={len(shifted_caps)}")
 
-    # Compute exact start offset of every beat (clean cut concatenation guarantees zero A/V drift!)
-    # Use brief 0.18s visual fade-out / fade-in dips between chapters for polished cinematic flow
-    # while keeping exact 1:1 audio-video sync across all 17 beats!
-    faded_videos: List[Path] = []
-    for idx, (vp, vd) in enumerate(zip(beat_videos, beat_durs)):
-        fvp = lang_work / f"faded_{idx:02d}.mp4"
-        fi = 0.22 if idx > 0 else 0.35
-        fo = 0.22 if idx < len(beat_videos) - 1 else 0.55
-        st_out = max(0.0, vd - fo)
-        _run_ffmpeg([
-            "-i", str(vp),
-            "-vf", f"fade=t=in:st=0:d={fi:.2f},fade=t=out:st={st_out:.3f}:d={fo:.2f},format=yuv420p",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-an",
-            str(fvp),
-        ])
-        faded_videos.append(fvp)
-
-    # Concatenate video segments & audio segments cleanly
+    # Concatenate video segments & audio segments cleanly (zero re-encode!)
     v_list = lang_work / "v_concat.txt"
-    v_list.write_text("\n".join(f"file '{p.as_posix()}'" for p in faded_videos) + "\n", encoding="utf-8")
+    v_list.write_text("\n".join(f"file '{p.as_posix()}'" for p in beat_videos) + "\n", encoding="utf-8")
     merged_video = lang_work / "merged_video.mp4"
     _run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(v_list), "-c", "copy", str(merged_video)])
 
@@ -1245,7 +1577,6 @@ async def build_language_video(
     ambient_wav = lang_work / "ambient_bed.wav"
     _generate_ambient_bed(ambient_wav, total_dur + 0.5)
 
-    # Mix voice (loudnorm -15 LUFS) + gentle ducked ambient bed -> Final YouTube MP4!
     final_name = (
         "CoRE_Stack_QGIS_Tutorial_EN_India_1080p.mp4"
         if lang == "en"
@@ -1268,7 +1599,6 @@ async def build_language_video(
         str(final_mp4),
     ])
 
-    # Write exact millisecond-accurate .srt subtitles + compute real chapter timestamps!
     srt_path = out_dir / (
         "CoRE_Stack_QGIS_Tutorial_EN_India.srt" if lang == "en" else "CoRE_Stack_QGIS_Tutorial_HI_India.srt"
     )
@@ -1288,10 +1618,17 @@ async def build_language_video(
         t_offset += vd
     srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
 
-    # Export 3 inspection frames (intro, mid water-balance/rivers, outro) for visual QA
+    # Export QA inspection frames (hook reel, title card, live 2x2 mosaic, install card, outro)
     qa_dir = lang_work / "qa_frames"
     qa_dir.mkdir(exist_ok=True)
-    for label, ts in [("intro", 2.0), ("install", beat_durs[0] + beat_durs[1] + 2.5), ("mid", total_dur * 0.48), ("outro", max(1.0, total_dur - 2.0))]:
+    qa_points = [
+        ("hook", 2.0),
+        ("title", max(1.0, beat_durs[0] - 3.0)),
+        ("mosaic", beat_durs[0] + 5.0),
+        ("install", beat_durs[0] + beat_durs[1] + 3.0),
+        ("outro", max(1.0, total_dur - 2.0)),
+    ]
+    for label, ts in qa_points:
         _run_ffmpeg(["-ss", f"{ts:.2f}", "-i", str(final_mp4), "-frames:v", "1", str(qa_dir / f"{lang}_{label}.png")])
 
     final_dur = _media_duration(final_mp4)
@@ -1314,9 +1651,9 @@ def write_upload_pack(results: Dict[str, Dict[str, object]], out_dir: Path) -> P
     en_ch_block = "\n".join(f"{ts} {title}" for ts, title in en["chapters"])
     hi_ch_block = "\n".join(f"{ts} {title}" for ts, title in hi["chapters"])
 
-    md = f"""# CoRE Stack Explorer for QGIS (`v0.4.2`) — Ready-to-Upload YouTube Pack (Indian English & Hindi)
+    md = f"""# CoRE Stack Explorer for QGIS — Ready-to-Upload YouTube Pack (Indian English & Hindi)
 
-All files in this folder are ready to upload directly to YouTube Studio (`1920×1080`, `30 fps`, H.264 + `48 kHz` AAC stereo audio normalized to YouTube loudness, copyright-free procedural ambient underscore, millisecond-synced `.srt` captions, and `1280×720` thumbnails):
+All files in this folder are evergreen and ready to upload directly to YouTube Studio (`1920×1080`, `30 fps`, H.264 + `48 kHz` AAC stereo audio normalized to YouTube loudness, copyright-free procedural ambient underscore, millisecond-synced `.srt` captions, and `1280×720` thumbnails):
 
 | Deliverable | File | Details |
 | :--- | :--- | :--- |
@@ -1333,18 +1670,18 @@ All files in this folder are ready to upload directly to YouTube Studio (`1920×
 
 ### Title
 ```text
-CoRE Stack Explorer for QGIS (v0.4.2) — Live Water Balance, Ponds, Rivers, Crop Cycles & Watershed Planning
+CoRE Stack Explorer for QGIS — Live Water Balance, Ponds, Rivers, Crop Cycles & Watershed Planning
 ```
 
 ### Description
 ```text
-Watch an entire Indian tehsil (Masalia Block, Dumka, Jharkhand) breathe across fortnightly Rainfall, Surface Runoff, Evapotranspiration, Groundwater Recharge vs Pumping Draft, Cumulative Aquifer Storage, 1,311 Village Ponds, Downhill Rivers & the Mayurakshi Canal, Click-any-MWS Inflow/Outflow Gates, 8–9 Years of 10m IndiaSAT Crop Cycles, 5-Model NRM Site Suitability, and Gram-Sabha-ready A4 Print Maps — all live inside QGIS 3.28+ and QGIS 4.x with zero local backend!
+Watch an entire Indian tehsil (Masalia Block, Dumka, Jharkhand) breathe across fortnightly Rainfall, Surface Runoff, Evapotranspiration, Groundwater Recharge vs Pumping Draft, Cumulative Aquifer Storage, 1,311 Village Ponds, Downhill Rivers & the Mayurakshi Canal, Click-any-MWS Inflow/Outflow Gates, 8–9 Years of 10m IndiaSAT Crop Cycles, 5-Model NRM Site Suitability, and Gram-Sabha-ready A4 Print Maps — all live inside QGIS 3 and QGIS 4 with no tedious setup or coding!
 
-Download & Links:
-• Official QGIS Plugins Portal (pending moderator approval): https://plugins.qgis.org/plugins/corestack_qgis
-• Auto-Updating QGIS Plugin Repo URL (live now): https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml
-• Direct 1-Click Release ZIP (v0.4.2): https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.2.zip
-• GitHub Showcase, Tutorial & Real Masalia DPR/CSV/PDF Samples: https://github.com/amitportal/qgis-plugin-corestack
+Install & Links:
+• Official QGIS Plugins Portal (search "CoRE Stack Explorer" inside QGIS Plugin Manager): https://plugins.qgis.org/plugins/corestack_qgis
+• GitHub Showcase, Illustrated Tutorial & Real Masalia DPR/CSV/PDF Samples: https://github.com/amitportal/qgis-plugin-corestack
+• Auto-Updating QGIS Plugin Repo URL: https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml
+• Latest Release ZIP: https://github.com/amitportal/qgis-plugin-corestack/releases/latest
 • CoRE Stack Open Platform: https://core-stack.org
 
 Chapters:
@@ -1367,18 +1704,18 @@ QGIS, CoRE Stack, Watershed Planning, India GIS, Water Balance Animation, CLART,
 
 ### Title
 ```text
-QGIS में CoRE Stack Explorer (v0.4.2) — जल संतुलन, गाँव के तालाब, नदियाँ, फसल चक्र और ग्राम सभा वॉटरशेड प्लानिंग (हिंदी ट्यूटोरियल)
+QGIS में CoRE Stack Explorer — जल संतुलन, गाँव के तालाब, नदियाँ, फसल चक्र और ग्राम सभा वॉटरशेड प्लानिंग (हिंदी ट्यूटोरियल)
 ```
 
 ### Description
 ```text
-देखिए कैसे पूरे एक भारतीय ब्लॉक (मासलिया ब्लॉक, दुमका, झारखंड) का पाक्षिक जल संतुलन — वर्षा (Rainfall), सतही बहाव (RunOff), वाष्पोत्सर्जन (ET), भूजल रिचार्ज बनाम दोहन (DeltaG) और संचयी भूजल भंडार (G) — साथ ही 1,311 गाँव के तालाब (खरीफ़-रबी-ज़ायद), बहती नदियाँ और मयूरक्षी नहर, किसी भी माइक्रो-वॉटरशेड के प्रवेश/निकास द्वार, 8–9 वर्षों के 10 मीटर फसल चक्र, 5-मॉडल एनआरएम साइट उपयुक्तता और ग्राम सभा A4 प्रिंट मैप सीधे QGIS 3.28+ और QGIS 4.x में लाइव चलते हैं — बिना किसी लोकल सर्वर के!
+देखिए कैसे पूरे एक भारतीय ब्लॉक (मासलिया ब्लॉक, दुमका, झारखंड) का पाक्षिक जल संतुलन — वर्षा (Rainfall), सतही बहाव (RunOff), वाष्पोत्सर्जन (ET), भूजल रिचार्ज बनाम दोहन (DeltaG) और संचयी भूजल भंडार (G) — साथ ही 1,311 गाँव के तालाब (खरीफ़-रबी-ज़ायद), बहती नदियाँ और मयूरक्षी नहर, किसी भी माइक्रो-वॉटरशेड के प्रवेश/निकास द्वार, 8–9 वर्षों के 10 मीटर फसल चक्र, 5-मॉडल एनआरएम साइट उपयुक्तता और ग्राम सभा A4 प्रिंट मैप सीधे QGIS 3 और QGIS 4 में लाइव चलते हैं — बिना किसी झंझट वाले सेटअप या कोडिंग के!
 
-डाउनलोड और महत्वपूर्ण लिंक:
-• ऑफिशियल QGIS प्लगइन पोर्टल (अप्रूवल प्रक्रियाधीन): https://plugins.qgis.org/plugins/corestack_qgis
-• ऑटो-अपडेटिंग QGIS रिपॉज़िटरी XML (अभी लाइव): https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml
-• डायरेक्ट 1-क्लिक ज़िप डाउनलोड (v0.4.2): https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.2.zip
+इंस्टॉल और महत्वपूर्ण लिंक:
+• ऑफिशियल QGIS प्लगइन पोर्टल (QGIS Plugin Manager में "CoRE Stack Explorer" खोजें): https://plugins.qgis.org/plugins/corestack_qgis
 • गिटहब शोकेस, ट्यूटोरियल और मासलिया सैंपल रिपोर्ट (HTML/CSV/PDF): https://github.com/amitportal/qgis-plugin-corestack
+• ऑटो-अपडेटिंग QGIS रिपॉज़िटरी XML: https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml
+• लेटेस्ट रिलीज़ ज़िप डाउनलोड: https://github.com/amitportal/qgis-plugin-corestack/releases/latest
 • कोर स्टैक ओपन प्लेटफ़ॉर्म: https://core-stack.org
 
 अध्याय (Chapters):
@@ -1409,17 +1746,18 @@ async def _amain(args: argparse.Namespace) -> None:
     work_dir.mkdir(parents=True, exist_ok=True)
 
     results: Dict[str, Dict[str, object]] = {}
-    results["en"] = await build_language_video("en", args.voice_en, args.rate, out_dir, work_dir)
-    results["hi"] = await build_language_video("hi", args.voice_hi, args.rate, out_dir, work_dir)
-    pack_path = write_upload_pack(results, out_dir)
-    print(f"\nWrote YouTube Upload Pack: {pack_path}")
+    langs = [args.only_lang] if args.only_lang else ["en", "hi"]
+    if "en" in langs:
+        results["en"] = await build_language_video("en", args.voice_en, args.rate, out_dir, work_dir)
+    if "hi" in langs:
+        results["hi"] = await build_language_video("hi", args.voice_hi, args.rate, out_dir, work_dir)
+    if "en" in results and "hi" in results:
+        pack_path = write_upload_pack(results, out_dir)
+        print(f"\nWrote YouTube Upload Pack: {pack_path}")
     if not args.keep_tmp:
-        # Keep only tiny QA frames in _qa_frames/ for visual review, remove heavy intermediate segments
         qa_out = out_dir / "_qa_frames"
-        if qa_out.exists():
-            shutil.rmtree(qa_out)
         qa_out.mkdir(exist_ok=True)
-        for lg in ("en", "hi"):
+        for lg in langs:
             for fp in Path(results[lg]["qa_dir"]).glob("*.png"):
                 shutil.copy2(fp, qa_out / fp.name)
         shutil.rmtree(work_dir)
@@ -1427,7 +1765,7 @@ async def _amain(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Build Indian English & Hindi 1080p YouTube tutorials for CoRE Stack QGIS.")
+    ap = argparse.ArgumentParser(description="Build evergreen Indian English & Hindi 1080p YouTube tutorials for CoRE Stack QGIS.")
     ap.add_argument(
         "--out-dir",
         default="/home/kamit/core-stack/core-stack-backend/outputs/youtube_tutorial",
@@ -1435,7 +1773,8 @@ def main() -> None:
     )
     ap.add_argument("--voice-en", default="en-IN-PrabhatNeural", help="Indian English edge-tts voice.")
     ap.add_argument("--voice-hi", default="hi-IN-MadhurNeural", help="Indian Hindi edge-tts voice.")
-    ap.add_argument("--rate", default="+4%", help="Speech rate adjustment (e.g. +4%, +0%).")
+    ap.add_argument("--rate", default="+5%", help="Speech rate adjustment (e.g. +5%, +0%).")
+    ap.add_argument("--only-lang", choices=["en", "hi"], default=None, help="Build only one language (en or hi).")
     ap.add_argument("--keep-tmp", action="store_true", help="Keep intermediate build files.")
     args = ap.parse_args()
     asyncio.run(_amain(args))
