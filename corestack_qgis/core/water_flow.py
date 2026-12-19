@@ -19,12 +19,19 @@ Zero third-party dependencies (stdlib only), powering:
 
 from __future__ import annotations
 
+import json
 import logging
 import math
+import re
 from collections import deque
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from .analytics import trace_mws_hydrological_network
+from .vector_ops import extract_mws_uid, geometry_bbox, point_in_geometry
+
 _LOG = logging.getLogger(__name__)
+_FORTNIGHT_COL_RE = re.compile(r"^20\d{2}-\d{2}-\d{2}$")
+_SWB_SEASON_COL_RE = re.compile(r"^(k|kr|krz)_(\d{2}-\d{2})$", re.IGNORECASE)
 
 # 8 D8 neighbor offsets (dr, dc, diagonal_factor)
 _D8_OFFSETS: Tuple[Tuple[int, int, float], ...] = (
@@ -864,3 +871,654 @@ def sample_flow_elevation_profile(
         if elev is not None and math.isfinite(float(elev)):
             profile.append((round(cum_dists[idx], 3), round(float(elev), 1)))
     return profile
+
+
+# ---------------------------------------------------------------------------
+# 5. Downhill Channel Orientation for Rivers & Canals
+# ---------------------------------------------------------------------------
+
+def orient_channels_downhill(
+    channel_features: Sequence[Dict[str, Any]],
+    *,
+    dem_sample_fn: Optional[Callable[[float, float], Optional[float]]] = None,
+    reference_drainage_features: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Ensure River & Canal polylines are digitized strictly downstream (never animating uphill)."""
+    ref_vectors: List[Tuple[float, float, float, float]] = []
+    if reference_drainage_features:
+        for rf in reference_drainage_features:
+            for rline in _extract_linestrings(rf.get("geometry")):
+                ax, ay = rline[0]
+                bx, by = rline[-1]
+                vx, vy = bx - ax, by - ay
+                norm = math.hypot(vx, vy)
+                if norm > 1e-8:
+                    ref_vectors.append(((ax + bx) * 0.5, (ay + by) * 0.5, vx / norm, vy / norm))
+
+    out_features: List[Dict[str, Any]] = []
+    total_segs = 0
+    flipped_segs = 0
+
+    for feat in channel_features:
+        props = dict(feat.get("properties") or {})
+        lines = _extract_linestrings(feat.get("geometry"))
+        for line in lines:
+            total_segs += 1
+            coords = list(line)
+            should_flip = False
+
+            # Primary check: start vs end DEM elevation (flip if end is meaningfully higher than start)
+            decided = False
+            if dem_sample_fn is not None:
+                try:
+                    z0 = dem_sample_fn(coords[0][0], coords[0][1])
+                    z1 = dem_sample_fn(coords[-1][0], coords[-1][1])
+                    if z0 is not None and z1 is not None and math.isfinite(float(z0)) and math.isfinite(float(z1)):
+                        if float(z1) > float(z0) + 1.0:
+                            should_flip = True
+                            decided = True
+                        elif float(z0) > float(z1) + 1.0:
+                            should_flip = False
+                            decided = True
+                except Exception as exc:
+                    _LOG.debug("DEM orientation check skipped: %s", exc)
+
+            # Secondary fallback: align with nearest co-linear drainage stream vector
+            if not decided and ref_vectors:
+                ax, ay = coords[0]
+                bx, by = coords[-1]
+                vx, vy = bx - ax, by - ay
+                norm = math.hypot(vx, vy)
+                if norm > 1e-8:
+                    ux, uy = vx / norm, vy / norm
+                    mx, my = (ax + bx) * 0.5, (ay + by) * 0.5
+                    best_d = 0.03
+                    best_dot = 0.0
+                    for rx, ry, rvx, rvy in ref_vectors:
+                        d = math.hypot(rx - mx, ry - my)
+                        if d < best_d:
+                            best_d = d
+                            best_dot = ux * rvx + uy * rvy
+                    if best_dot < -0.25:
+                        should_flip = True
+
+            if should_flip:
+                coords.reverse()
+                flipped_segs += 1
+
+            out_features.append(
+                {
+                    "type": "Feature",
+                    "properties": props,
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[p[0], p[1]] for p in coords],
+                    },
+                }
+            )
+
+    method_used = (
+        "DEM elevation + drainage alignment"
+        if (dem_sample_fn is not None and ref_vectors)
+        else (
+            "DEM elevation"
+            if dem_sample_fn is not None
+            else ("drainage alignment" if ref_vectors else "source order")
+        )
+    )
+    return {
+        "feature_collection": {"type": "FeatureCollection", "features": out_features},
+        "total_segments": total_segs,
+        "flipped_segments": flipped_segs,
+        "method": method_used,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 6. Click-an-MWS Inflow / Internal / Outflow Boundary & Destination Analysis
+# ---------------------------------------------------------------------------
+
+def _bboxes_overlap(
+    a: Tuple[float, float, float, float],
+    b: Tuple[float, float, float, float],
+    pad: float = 0.002,
+) -> bool:
+    return not (
+        a[2] + pad < b[0]
+        or b[2] + pad < a[0]
+        or a[3] + pad < b[1]
+        or b[3] + pad < a[1]
+    )
+
+
+def analyze_mws_inflow_outflow(
+    mws_uid: str,
+    mws_polygon_features: Sequence[Dict[str, Any]],
+    *,
+    connectivity_features: Optional[Sequence[Dict[str, Any]]] = None,
+    drainage_features: Optional[Sequence[Dict[str, Any]]] = None,
+    river_features: Optional[Sequence[Dict[str, Any]]] = None,
+    canal_features: Optional[Sequence[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Analyze how water enters a clicked MWS, flows inside it, and exits to downstream MWS/rivers."""
+    seed = str(mws_uid).strip()
+    poly_by_uid: Dict[str, Dict[str, Any]] = {}
+    bbox_by_uid: Dict[str, Tuple[float, float, float, float]] = {}
+    area_by_uid: Dict[str, float] = {}
+
+    for feat in mws_polygon_features:
+        props = feat.get("properties") or {}
+        uid = extract_mws_uid(props)
+        geom = feat.get("geometry")
+        if not uid or not geom:
+            continue
+        poly_by_uid[uid] = geom
+        bb = geometry_bbox(geom)
+        if bb is not None:
+            bbox_by_uid[uid] = bb
+        for akey in ("area_in_ha", "area_ha", "AREA_HA"):
+            if props.get(akey) not in (None, ""):
+                try:
+                    area_by_uid[uid] = float(props[akey])
+                    break
+                except (TypeError, ValueError):
+                    continue
+
+    target_geom = poly_by_uid.get(seed)
+    target_bbox = bbox_by_uid.get(seed)
+    if target_geom is None or target_bbox is None:
+        raise ValueError(f"Micro-Watershed polygon '{seed}' not found in loaded MWS layers.")
+
+    # 1. MWS Connectivity graph -> immediate inflow MWS vs ridge catchments vs direct receiving MWS
+    traced = trace_mws_hydrological_network(
+        connectivity_features or (),
+        [seed],
+        mws_polygon_features=mws_polygon_features,
+    )
+    immediate_up: List[str] = []
+    further_up: List[str] = []
+    immediate_down: List[str] = []
+    further_down: List[str] = []
+    catchment_feats: List[Dict[str, Any]] = []
+
+    for cf in (traced.get("feature_collection") or {}).get("features") or []:
+        cprops = dict(cf.get("properties") or {})
+        cid = str(cprops.get("uid") or "")
+        role_raw = str(cprops.get("flow_role") or "")
+        hop = int(cprops.get("hop_distance") or 0)
+        if cid == seed:
+            mws_role = "Selected Micro-Watershed"
+        elif "Upstream" in role_raw:
+            if hop <= 1:
+                mws_role = "Direct Inflow MWS (Enters Here)"
+                immediate_up.append(cid)
+            else:
+                mws_role = "Upstream Ridge Catchment"
+                further_up.append(cid)
+        else:
+            if hop <= 1:
+                mws_role = "Direct Receiving MWS (Exits Here)"
+                immediate_down.append(cid)
+            else:
+                mws_role = "Downstream Valley Cascade"
+                further_down.append(cid)
+        cprops["mws_flow_role"] = mws_role
+        catchment_feats.append({"type": "Feature", "properties": cprops, "geometry": cf.get("geometry")})
+
+    if not any(f["properties"].get("uid") == seed for f in catchment_feats):
+        catchment_feats.insert(
+            0,
+            {
+                "type": "Feature",
+                "properties": {
+                    "uid": seed,
+                    "mws_flow_role": "Selected Micro-Watershed",
+                    "hop_distance": 0,
+                },
+                "geometry": target_geom,
+            },
+        )
+
+    def _enclosing_neighbor_uid(lon: float, lat: float) -> str:
+        for o_uid, o_bb in bbox_by_uid.items():
+            if o_uid == seed:
+                continue
+            if o_bb[0] <= lon <= o_bb[2] and o_bb[1] <= lat <= o_bb[3]:
+                if point_in_geometry(lon, lat, poly_by_uid[o_uid]):
+                    return o_uid
+        return ""
+
+    # 2. Classify streams, rivers, and canals entering, traversing, and exiting the clicked MWS
+    channel_feats: List[Dict[str, Any]] = []
+    gate_feats: List[Dict[str, Any]] = []
+    inflow_gates = 0
+    outflow_gates = 0
+    internal_stream_km = 0.0
+    river_km = 0.0
+    canal_km = 0.0
+    canal_names: Set[str] = set()
+    river_names: Set[str] = set()
+    exiting_targets: Set[str] = set(immediate_down)
+    entering_sources: Set[str] = set(immediate_up)
+
+    channel_sources = (
+        ("Stream", drainage_features or ()),
+        ("River", river_features or ()),
+        ("Canal", canal_features or ()),
+    )
+
+    for ch_kind, src_feats in channel_sources:
+        for feat in src_feats:
+            props = feat.get("properties") or {}
+            lines = _extract_linestrings(feat.get("geometry"))
+            if not lines:
+                continue
+            order_val = _extract_strahler_order(props) if ch_kind == "Stream" else 0
+            ch_name = str(
+                props.get("canname")
+                or props.get("prjname")
+                or props.get("rivname")
+                or ch_kind
+            ).strip()
+            for line in lines:
+                xs = [p[0] for p in line]
+                ys = [p[1] for p in line]
+                lbb = (min(xs), min(ys), max(xs), max(ys))
+                if not _bboxes_overlap(lbb, target_bbox, pad=0.0015):
+                    continue
+
+                inside_flags = [point_in_geometry(p[0], p[1], target_geom) for p in line]
+                if not any(inside_flags):
+                    continue
+
+                seg_km = polyline_length_km(line)
+                if ch_kind == "Canal":
+                    canal_km += seg_km
+                    if ch_name and ch_name != "Canal":
+                        canal_names.add(ch_name)
+                elif ch_kind == "River":
+                    river_km += seg_km
+                    if ch_name and ch_name != "River":
+                        river_names.add(ch_name)
+                else:
+                    internal_stream_km += seg_km
+
+                entered = (not inside_flags[0]) and any(inside_flags[1:])
+                exited = any(inside_flags[:-1]) and (not inside_flags[-1])
+
+                if entered:
+                    cross_idx = next(i for i in range(1, len(inside_flags)) if inside_flags[i] and not inside_flags[i - 1])
+                    gx = (line[cross_idx - 1][0] + line[cross_idx][0]) * 0.5
+                    gy = (line[cross_idx - 1][1] + line[cross_idx][1]) * 0.5
+                    src_uid = _enclosing_neighbor_uid(line[0][0], line[0][1])
+                    if src_uid:
+                        entering_sources.add(src_uid)
+                    inflow_gates += 1
+                    gate_feats.append(
+                        {
+                            "type": "Feature",
+                            "properties": {
+                                "gate_role": "Inflow Entry (Water Enters MWS)",
+                                "channel_kind": ch_kind,
+                                "channel_name": ch_name,
+                                "stream_order": order_val,
+                                "neighbor_mws": src_uid,
+                            },
+                            "geometry": {"type": "Point", "coordinates": [round(gx, 6), round(gy, 6)]},
+                        }
+                    )
+
+                if exited:
+                    cross_idx = next(
+                        i for i in range(len(inside_flags) - 1, 0, -1) if (not inside_flags[i]) and inside_flags[i - 1]
+                    )
+                    gx = (line[cross_idx - 1][0] + line[cross_idx][0]) * 0.5
+                    gy = (line[cross_idx - 1][1] + line[cross_idx][1]) * 0.5
+                    dst_uid = _enclosing_neighbor_uid(line[-1][0], line[-1][1])
+                    if dst_uid:
+                        exiting_targets.add(dst_uid)
+                    outflow_gates += 1
+                    gate_feats.append(
+                        {
+                            "type": "Feature",
+                            "properties": {
+                                "gate_role": "Outflow Exit (Water Leaves MWS)",
+                                "channel_kind": ch_kind,
+                                "channel_name": ch_name,
+                                "stream_order": order_val,
+                                "neighbor_mws": dst_uid,
+                            },
+                            "geometry": {"type": "Point", "coordinates": [round(gx, 6), round(gy, 6)]},
+                        }
+                    )
+
+                if ch_kind == "Canal":
+                    role = "Canal Flow"
+                elif entered and not exited:
+                    role = "Inflow Channel (Entering MWS)"
+                elif exited:
+                    role = "Outflow Channel (Leaving MWS)"
+                else:
+                    role = "Internal MWS Drainage"
+
+                channel_feats.append(
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "flow_role": role,
+                            "channel_kind": ch_kind,
+                            "channel_name": ch_name,
+                            "stream_order": order_val,
+                            "length_km": round(seg_km, 3),
+                        },
+                        "geometry": {"type": "LineString", "coordinates": [[p[0], p[1]] for p in line]},
+                    }
+                )
+
+    # Include MWS connectivity arrow links as fallback/overview flow lines when streams are sparse
+    for fl in (traced.get("flow_lines_collection") or {}).get("features") or []:
+        fprops = fl.get("properties") or {}
+        if int(fprops.get("hop_distance") or 0) <= 2:
+            frole = (
+                "Inflow Channel (Entering MWS)"
+                if "Upstream" in str(fprops.get("flow_role") or "")
+                else "Outflow Channel (Leaving MWS)"
+            )
+            channel_feats.append(
+                {
+                    "type": "Feature",
+                    "properties": {
+                        "flow_role": frole,
+                        "channel_kind": "MWS Link",
+                        "channel_name": f"{fprops.get('from_uid')} -> {fprops.get('to_uid')}",
+                        "stream_order": 0,
+                        "length_km": 0.0,
+                    },
+                    "geometry": fl.get("geometry"),
+                }
+            )
+
+    upstream_area_ha = sum(area_by_uid.get(u, 0.0) for u in (immediate_up + further_up))
+    is_headwater = (inflow_gates == 0) and (len(entering_sources) == 0)
+
+    return {
+        "mws_uid": seed,
+        "mws_area_ha": round(area_by_uid.get(seed, 0.0), 1),
+        "upstream_area_ha": round(upstream_area_ha, 1),
+        "is_headwater_ridge": is_headwater,
+        "inflow_gate_count": inflow_gates,
+        "outflow_gate_count": outflow_gates,
+        "immediate_upstream_uids": sorted(entering_sources),
+        "immediate_downstream_uids": sorted(exiting_targets),
+        "total_upstream_mws": len(immediate_up) + len(further_up),
+        "total_downstream_mws": len(immediate_down) + len(further_down),
+        "internal_stream_km": round(internal_stream_km, 2),
+        "river_km": round(river_km, 2),
+        "canal_km": round(canal_km, 2),
+        "canal_names": sorted(canal_names),
+        "river_names": sorted(river_names),
+        "catchments_collection": {"type": "FeatureCollection", "features": catchment_feats},
+        "channels_collection": {"type": "FeatureCollection", "features": channel_feats},
+        "gates_collection": {"type": "FeatureCollection", "features": gate_feats},
+    }
+
+
+# ---------------------------------------------------------------------------
+# 7. 14-Day Fortnightly Water Balance & Seasonal Waterbodies Time-Series Parsers
+# ---------------------------------------------------------------------------
+
+def _season_tag_for_month(month: int) -> str:
+    if month in (6, 7, 8, 9, 10):
+        return "Monsoon (Kharif)"
+    if month in (11, 12, 1, 2):
+        return "Winter (Rabi)"
+    return "Summer (Zaid)"
+
+
+def _parse_wb_json_metric(raw: Any, metric: str) -> Optional[float]:
+    if raw is None:
+        return None
+    if isinstance(raw, dict):
+        val = raw.get(metric)
+    elif isinstance(raw, str):
+        s = raw.strip()
+        if not (s.startswith("{") and s.endswith("}")):
+            return None
+        try:
+            obj = json.loads(s)
+        except (ValueError, TypeError):
+            return None
+        val = obj.get(metric) if isinstance(obj, dict) else None
+    else:
+        return None
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        fv = float(val)
+        return fv if math.isfinite(fv) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def extract_fortnightly_water_balance_series(
+    wb_features: Sequence[Dict[str, Any]],
+    *,
+    metric: str = "RunOff",
+    max_steps: int = 52,
+) -> Dict[str, Any]:
+    """Parse 14-day fortnightly JSON columns (`YYYY-MM-DD`) into fast animation step tables."""
+    if not wb_features:
+        raise ValueError("No features found in Water Balance fortnightly layer.")
+
+    date_cols_set: Set[str] = set()
+    for feat in wb_features[:10]:
+        for key in (feat.get("properties") or {}).keys():
+            if _FORTNIGHT_COL_RE.match(str(key)):
+                date_cols_set.add(str(key))
+    date_cols = sorted(date_cols_set)
+    if not date_cols:
+        raise ValueError("No 14-day fortnightly YYYY-MM-DD columns found in Water Balance layer.")
+    if max_steps > 0 and len(date_cols) > max_steps:
+        date_cols = date_cols[-max_steps:]
+
+    steps: List[Dict[str, Any]] = []
+    all_vals: List[float] = []
+    per_feature_rows: List[Dict[str, Any]] = []
+
+    step_sums: List[float] = [0.0] * len(date_cols)
+    step_counts: List[int] = [0] * len(date_cols)
+    step_rain_sums: List[float] = [0.0] * len(date_cols)
+    step_rain_counts: List[int] = [0] * len(date_cols)
+    step_runoff_sums: List[float] = [0.0] * len(date_cols)
+    step_runoff_counts: List[int] = [0] * len(date_cols)
+
+    for feat in wb_features:
+        props = feat.get("properties") or {}
+        uid = extract_mws_uid(props) or str(props.get("id") or "")
+        row_vals: Dict[str, Optional[float]] = {}
+        for idx, dcol in enumerate(date_cols):
+            raw_cell = props.get(dcol)
+            fv = _parse_wb_json_metric(raw_cell, metric)
+            col_name = f"f_{idx:03d}"
+            row_vals[col_name] = round(fv, 3) if fv is not None else None
+            if fv is not None:
+                all_vals.append(fv)
+                step_sums[idx] += fv
+                step_counts[idx] += 1
+            pr = _parse_wb_json_metric(raw_cell, "Precipitation")
+            if pr is not None:
+                step_rain_sums[idx] += pr
+                step_rain_counts[idx] += 1
+            ro = _parse_wb_json_metric(raw_cell, "RunOff")
+            if ro is not None:
+                step_runoff_sums[idx] += ro
+                step_runoff_counts[idx] += 1
+        per_feature_rows.append(
+            {
+                "uid": uid,
+                "geometry": feat.get("geometry"),
+                "values": row_vals,
+            }
+        )
+
+    max_runoff_mean = max(
+        (step_runoff_sums[i] / max(1, step_runoff_counts[i]) for i in range(len(date_cols))),
+        default=1.0,
+    )
+    max_rain_mean = max(
+        (step_rain_sums[i] / max(1, step_rain_counts[i]) for i in range(len(date_cols))),
+        default=1.0,
+    )
+
+    for idx, dcol in enumerate(date_cols):
+        month = int(dcol.split("-")[1])
+        mean_val = round(step_sums[idx] / max(1, step_counts[idx]), 2) if step_counts[idx] else 0.0
+        mean_rain = round(step_rain_sums[idx] / max(1, step_rain_counts[idx]), 1) if step_rain_counts[idx] else 0.0
+        mean_ro = round(step_runoff_sums[idx] / max(1, step_runoff_counts[idx]), 2) if step_runoff_counts[idx] else 0.0
+        # Hydrological flow pulse speed multiplier (0.45 in dry periods -> 2.1 in monsoon peaks)
+        norm_ro = mean_ro / max(0.05, max_runoff_mean)
+        norm_rain = mean_rain / max(1.0, max_rain_mean)
+        pulse = round(0.45 + 1.65 * min(1.0, max(norm_ro, norm_rain * 0.85)), 2)
+        steps.append(
+            {
+                "index": idx,
+                "col_name": f"f_{idx:03d}",
+                "date": dcol,
+                "season": _season_tag_for_month(month),
+                "label": f"{dcol} · {_season_tag_for_month(month)}",
+                "mean_value": mean_val,
+                "mean_rain_mm": mean_rain,
+                "mean_runoff_mm": mean_ro,
+                "pulse_factor": pulse,
+            }
+        )
+
+    # Fixed 5-class breaks across the full animation window so colors remain strictly comparable
+    if metric == "DeltaG":
+        breaks = [(-999.0, -15.0), (-15.0, -2.0), (-2.0, 2.0), (2.0, 25.0), (25.0, 9999.0)]
+        diverging = True
+    else:
+        pos_vals = sorted(v for v in all_vals if v > 0)
+        if len(pos_vals) >= 8:
+            q25 = pos_vals[int(len(pos_vals) * 0.25)]
+            q50 = pos_vals[int(len(pos_vals) * 0.50)]
+            q75 = pos_vals[int(len(pos_vals) * 0.75)]
+            q95 = max(pos_vals[-1], q75 + 0.1)
+            breaks = [
+                (-9999.0, 0.001),
+                (0.001, max(0.02, round(q25, 2))),
+                (max(0.02, round(q25, 2)), max(0.05, round(q50, 2))),
+                (max(0.05, round(q50, 2)), max(0.10, round(q75, 2))),
+                (max(0.10, round(q75, 2)), round(q95 + 1.0, 2)),
+            ]
+        else:
+            vmax = max(all_vals) if all_vals else 10.0
+            step_v = max(0.5, vmax / 4.0)
+            breaks = [
+                (-9999.0, 0.001),
+                (0.001, round(step_v, 2)),
+                (round(step_v, 2), round(step_v * 2.0, 2)),
+                (round(step_v * 2.0, 2), round(step_v * 3.0, 2)),
+                (round(step_v * 3.0, 2), round(vmax + 1.0, 2)),
+            ]
+        diverging = False
+
+    return {
+        "metric": metric,
+        "diverging": diverging,
+        "breaks": breaks,
+        "steps": steps,
+        "features": per_feature_rows,
+        "feature_count": len(per_feature_rows),
+    }
+
+
+def extract_waterbody_seasonal_series(swb_features: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Parse Surface Water Bodies Kharif -> Rabi -> Zaid fill-percentage cycles across all published years."""
+    if not swb_features:
+        raise ValueError("No features found in Surface Water Bodies layer.")
+
+    years_found: Set[str] = set()
+    cols_available: Set[str] = set()
+    for feat in swb_features[:20]:
+        for key in (feat.get("properties") or {}).keys():
+            m = _SWB_SEASON_COL_RE.match(str(key))
+            if m:
+                years_found.add(m.group(2))
+                cols_available.add(str(key))
+
+    if not years_found:
+        raise ValueError("No seasonal k_/kr_/krz_ columns found in Surface Water Bodies layer.")
+
+    season_meta = (
+        ("k", "Kharif (Monsoon Fill)", 1.9),
+        ("kr", "Rabi (Winter Retention)", 1.05),
+        ("krz", "Zaid (Summer Dry-Out)", 0.45),
+    )
+
+    step_defs: List[Tuple[str, str, str, float]] = []
+    for yr in sorted(years_found):
+        y1, y2 = yr.split("-")
+        for prefix, s_label, pulse in season_meta:
+            raw_col = f"{prefix}_{yr}"
+            if raw_col in cols_available:
+                idx = len(step_defs)
+                step_defs.append((f"s_{idx:03d}", f"20{y1}–{y2} · {s_label}", raw_col, pulse))
+
+    wet_counts = [0] * len(step_defs)
+    brimming_counts = [0] * len(step_defs)
+    dry_counts = [0] * len(step_defs)
+    rows_out: List[Dict[str, Any]] = []
+
+    for feat in swb_features:
+        props = feat.get("properties") or {}
+        wb_id = str(props.get("ba_id") or props.get("unique_id") or props.get("uid") or "")
+        cat_sz = str(props.get("category_sq_m") or "")
+        vals: Dict[str, float] = {}
+        for idx, (col_name, _, raw_col, _) in enumerate(step_defs):
+            raw_v = props.get(raw_col)
+            fv = 0.0
+            if raw_v not in (None, "", "NA"):
+                try:
+                    parsed_v = float(raw_v)
+                    if math.isfinite(parsed_v):
+                        fv = max(0.0, min(100.0, parsed_v))
+                except (TypeError, ValueError):
+                    fv = 0.0
+            vals[col_name] = round(fv, 1)
+            if fv >= 55.0:
+                brimming_counts[idx] += 1
+                wet_counts[idx] += 1
+            elif fv >= 5.0:
+                wet_counts[idx] += 1
+            else:
+                dry_counts[idx] += 1
+        rows_out.append(
+            {
+                "wb_id": wb_id,
+                "category_sq_m": cat_sz,
+                "geometry": feat.get("geometry"),
+                "values": vals,
+            }
+        )
+
+    steps: List[Dict[str, Any]] = []
+    for idx, (col_name, label, raw_col, pulse) in enumerate(step_defs):
+        steps.append(
+            {
+                "index": idx,
+                "col_name": col_name,
+                "source_col": raw_col,
+                "label": label,
+                "wet_count": wet_counts[idx],
+                "brimming_count": brimming_counts[idx],
+                "dry_count": dry_counts[idx],
+                "pulse_factor": pulse,
+            }
+        )
+
+    return {
+        "steps": steps,
+        "features": rows_out,
+        "feature_count": len(rows_out),
+    }

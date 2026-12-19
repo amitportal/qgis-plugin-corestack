@@ -48,8 +48,10 @@ def make_directional_arrow_line_symbol(
     interval_mm: float = 11.0,
     dashed: bool = False,
     opacity: float = 0.92,
+    pulse_dot: bool = True,
+    pulse_color: str = "#e0f2fe",
 ) -> QgsLineSymbol:
-    """Build a PyQGIS line symbol decorated with downstream-pointing directional arrowheads (>)."""
+    """Build a PyQGIS line symbol with downstream arrowheads (>) and animated water-pulse droplets."""
     props = {
         "color": color_hex,
         "width": f"{width_mm:.2f}",
@@ -59,6 +61,11 @@ def make_directional_arrow_line_symbol(
     marker_line_cls = getattr(_qgis_core, "QgsMarkerLineSymbolLayer", None)
     if marker_line_cls is not None and hasattr(sym, "appendSymbolLayer"):
         try:
+            qgis_ns = getattr(_qgis_core, "Qgis", None)
+            placement_enum = getattr(qgis_ns, "MarkerLinePlacement", None) if qgis_ns is not None else None
+            p_interval = getattr(placement_enum, "Interval", None) if placement_enum is not None else None
+            p_center = getattr(placement_enum, "CentralPoint", None) if placement_enum is not None else None
+
             arrow_sub = QgsMarkerSymbol.createSimple(
                 {
                     "name": "filled_arrowhead",
@@ -73,16 +80,35 @@ def make_directional_arrow_line_symbol(
                 ml.setSubSymbol(arrow_sub)
             if hasattr(ml, "setInterval"):
                 ml.setInterval(float(interval_mm))
-            qgis_ns = getattr(_qgis_core, "Qgis", None)
-            placement_enum = getattr(qgis_ns, "MarkerLinePlacement", None) if qgis_ns is not None else None
-            if placement_enum is not None and hasattr(ml, "setPlacement"):
-                p_interval = getattr(placement_enum, "Interval", None)
-                p_center = getattr(placement_enum, "CentralPoint", None)
+            if hasattr(ml, "setPlacement"):
                 if p_interval is not None and p_center is not None:
                     ml.setPlacement(p_interval | p_center)
                 elif p_center is not None:
                     ml.setPlacement(p_center)
             sym.appendSymbolLayer(ml)
+
+            # Secondary glistening water-droplet pulse half a cycle ahead of arrowheads
+            if pulse_dot:
+                dot_sz = max(1.15, min(2.4, width_mm * 1.45))
+                dot_sub = QgsMarkerSymbol.createSimple(
+                    {
+                        "name": "circle",
+                        "color": pulse_color or "#e0f2fe",
+                        "outline_color": color_hex,
+                        "outline_width": "0.22",
+                        "size": f"{dot_sz:.2f}",
+                    }
+                )
+                ml_dot = marker_line_cls(True)
+                if hasattr(ml_dot, "setSubSymbol"):
+                    ml_dot.setSubSymbol(dot_sub)
+                if hasattr(ml_dot, "setInterval"):
+                    ml_dot.setInterval(float(interval_mm))
+                if hasattr(ml_dot, "setOffsetAlongLine"):
+                    ml_dot.setOffsetAlongLine(float(interval_mm) * 0.5)
+                if hasattr(ml_dot, "setPlacement") and p_interval is not None:
+                    ml_dot.setPlacement(p_interval)
+                sym.appendSymbolLayer(ml_dot)
         except Exception as exc:
             _LOG.debug("Directional arrowhead overlay skipped: %s", exc)
     if hasattr(sym, "setOpacity"):
@@ -92,6 +118,8 @@ def make_directional_arrow_line_symbol(
 
 def apply_drainage_flow_arrows_style(layer: QgsVectorLayer) -> Dict[str, Any]:
     """Style a drainage/stream polyline layer with Strahler-scaled downstream water-flow arrows."""
+    if hasattr(layer, "setCustomProperty"):
+        layer.setCustomProperty("corestack/animated_flow", "1")
     field_names = [f.name() for f in layer.fields()] if hasattr(layer, "fields") else []
     order_field = next(
         (
@@ -124,6 +152,42 @@ def apply_drainage_flow_arrows_style(layer: QgsVectorLayer) -> Dict[str, Any]:
         layer.renderer().setSymbol(sym)
     layer.triggerRepaint()
     return {"order_field": None, "classes": 1}
+
+
+def apply_river_flow_style(layer: QgsVectorLayer) -> None:
+    """Style a River polyline layer with bold royal-blue channel, arrowheads & cyan flowing water pulses."""
+    if hasattr(layer, "setCustomProperty"):
+        layer.setCustomProperty("corestack/animated_flow", "1")
+    sym = make_directional_arrow_line_symbol(
+        "#1d4ed8",
+        width_mm=1.65,
+        arrow_size_mm=3.1,
+        interval_mm=11.0,
+        opacity=0.96,
+        pulse_dot=True,
+        pulse_color="#7dd3fc",
+    )
+    if hasattr(layer, "renderer") and layer.renderer() is not None and hasattr(layer.renderer(), "setSymbol"):
+        layer.renderer().setSymbol(sym)
+    layer.triggerRepaint()
+
+
+def apply_canal_flow_style(layer: QgsVectorLayer) -> None:
+    """Style an Irrigation Canal polyline layer with distinct violet-cyan directional flow arrows."""
+    if hasattr(layer, "setCustomProperty"):
+        layer.setCustomProperty("corestack/animated_flow", "1")
+    sym = make_directional_arrow_line_symbol(
+        "#7c3aed",
+        width_mm=1.35,
+        arrow_size_mm=2.7,
+        interval_mm=10.0,
+        opacity=0.95,
+        pulse_dot=True,
+        pulse_color="#ddd6fe",
+    )
+    if hasattr(layer, "renderer") and layer.renderer() is not None and hasattr(layer.renderer(), "setSymbol"):
+        layer.renderer().setSymbol(sym)
+    layer.triggerRepaint()
 
 
 def apply_vector_field_aliases(

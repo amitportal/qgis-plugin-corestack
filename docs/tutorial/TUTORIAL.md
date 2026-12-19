@@ -4,7 +4,7 @@
   <img src="../../assets/brand/corestack_logo.svg" alt="CoRE Stack Logo" width="96" />
 </p>
 
-**CoRE Stack Explorer (`v0.3.2`)** brings India's open socio-ecological, hydrological, and watershed planning datasets from [CoRE Stack](https://core-stack.org/) directly into **QGIS 3.28+ and QGIS 4.x** — with zero local backend required, official CoRE Stack `.qml` styling, zero duplicate layers or redundant downloads, an interactive **CoRE Stack Inspector**, built-in watershed planning analytics, and automatic support for newly published STAC layers.
+**CoRE Stack Explorer (`v0.4.0`)** brings India's open socio-ecological, hydrological, and watershed planning datasets from [CoRE Stack](https://core-stack.org/) directly into **QGIS 3.28+ and QGIS 4.x** — with zero local backend required, official CoRE Stack `.qml` styling, zero duplicate layers or redundant downloads, an interactive **CoRE Stack Inspector**, live animated water flow & hydrological time-series (streams, rivers, canals, MWS inflow/outflow, 14-day water balance, and waterbodies fill/dry cycles), built-in watershed planning analytics, and automatic support for newly published STAC layers.
 
 All screenshots and animated walkthrough clips below were captured live on **QGIS 4.2.3 (Windows)** using real open datasets for **Masalia Block, Dumka District, Jharkhand**.
 
@@ -12,7 +12,7 @@ All screenshots and animated walkthrough clips below were captured live on **QGI
 
 ## Quick Links
 
-- **Direct Plugin Download (`.zip`):** [`qgis-corestack-0.3.2.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.3.2.zip)
+- **Direct Plugin Download (`.zip`):** [`qgis-corestack-0.4.0.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.0.zip)
 - **Auto-Updating QGIS Plugin Repository URL:** `https://raw.githubusercontent.com/amitportal/qgis-plugin-corestack/main/repo/plugins.xml`
 - **Source Repository & Issue Tracker:** [amitportal/qgis-plugin-corestack](https://github.com/amitportal/qgis-plugin-corestack)
 - **License:** GNU AGPL-3.0-or-later (Author: Amit Kumar, `k.a.m.i.t@protonmail.com`) · Datasets: CC-BY-4.0 / CC-BY-SA-4.0
@@ -29,7 +29,7 @@ All screenshots and animated walkthrough clips below were captured live on **QGI
 3. Switch to the **All** tab, search for **CoRE Stack Explorer**, and click **Install Plugin**. Future releases will appear automatically inside QGIS Plugin Manager.
 
 ### Option B — Direct 1-Click ZIP Install
-1. Download [`qgis-corestack-0.3.2.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.3.2.zip).
+1. Download [`qgis-corestack-0.4.0.zip`](https://github.com/amitportal/qgis-plugin-corestack/releases/latest/download/qgis-corestack-0.4.0.zip).
 2. In QGIS, open **Plugins → Manage and Install Plugins… → Install from ZIP**, choose the downloaded file, and click **Install Plugin**.
 
 Once installed, two icons appear on your QGIS toolbar:
@@ -83,12 +83,21 @@ Click **Score All Micro-Watersheds** to evaluate every micro-watershed in the ac
 
 ![Step 4 — Watershed Stress & Opportunity Diagnostic](media/04_watershed_stress_diagnostic.png)
 
-### 4.2 Water Flow Visualization, Stream Arrows, Raindrop Simulator & Ridge-to-Valley Tracing
-Card 2 (**Water Flow, Stream Arrows & Raindrop Simulator**) makes it effortless to see **how water actually flows — or would flow overland — in any region**:
-- **Stream Arrows:** Loads or styles CoRE Stack `Drainage Lines` (or any loaded stream/river polyline layer) with 4-tier Strahler-ordered downstream arrowheads (`>`), from Order 1 headwater rills (sky-blue) to Order 6+ major river channels (deep-navy).
-- **Drop a Raindrop (`Trace Flow` / `Trace Water Flow` in Inspector):** Click anywhere on the map to trace **Overland Hillslope Runoff** (amber dashed arrows descending the DEM) seamlessly into the directed stream network (**Downstream Flow Path to Outlet** in cobalt blue + **Upstream Contributing Tributaries** in sky blue), complete with a **Longitudinal Elevation Profile PNG chart** and NRM intervention guidance.
-- **Terrain Flow (DEM):** Simulates D8 surface runoff across any loaded DEM raster (or auto-fetched CoRE Stack `dem_raster`), rendering **Hillslope Overland Flow arrows**, **Collector Nalas**, **Major Valley Flow Corridors**, and **Natural Ponding & Depression Sinks** — even in regions outside CoRE Stack blocks!
-- **MWS Catchments (Ridge-to-Valley):** Traces complete upstream ridge micro-watershed polygons (blue) and downstream valley cascades (teal) joined onto full MWS polygons with directional flow links.
+### 4.2 Live Animated Water Flow, MWS Inflow/Outflow, 14-Day Water Balance & Waterbodies Fill/Dry Cycle (`v0.4.0`)
+Card 2 (**Live Water Flow, MWS In/Out & Time-Series Animator**) turns static hydrological layers into a live, interactive watershed observatory:
+- **Animated Streams, Rivers & Canals (`Streams+Rivers+Canals` + `▶ Play`):** Loads & automatically orients CoRE Stack `Drainage Lines`, `Rivers` (royal blue), and `Irrigation Canals` (violet, e.g., *Mayurakshi Left Bank Canal*) strictly downhill using DEM elevation + stream tangents, then animates moving arrowheads and droplets smoothly along every channel.
+- **Click Any Micro-Watershed (`MWS In/Out` from Inspector or Analyze & Plan):** Shows **how water enters** the clicked MWS (direct inflow MWS polygons, cyan inflow channel entry gates, or Headwater Ridge 100%-local-rainfall classification), **what flows inside it** (streams, rivers, and canals), and **where water exits** (red outflow pour points & receiving downstream MWS cascade).
+- **14-Day Fortnightly Water Balance Animator:** Pick `RunOff`, `Precipitation`, `DeltaG` (groundwater recharge/draft), or `G` (groundwater storage) and click **Load Cycle** to scrub or animate across 14-day cycles (`2017–2026`) — with live stream flow speed pulsing faster during monsoon runoff peaks!
+- **Surface Waterbodies Fill & Dry Cycle Animator:** Pick **Waterbodies Fill & Dry (Kharif → Rabi → Zaid)** to watch hundreds of village ponds brim deep navy during Kharif monsoon, recede in Rabi winter, and dry to golden-amber beds in Zaid summer (with live Brimming / Wet / Dry pond counters).
+- **Drop a Raindrop (`Raindrop`) & Regional DEM Terrain Flow (`Terrain Flow (DEM)`):** Trace overland hillslope runoff seamlessly into the directed stream network with an inline **Longitudinal Elevation Profile PNG chart**, or run D8 DEM surface runoff & ponding-sink simulation in any region on Earth.
+
+![Live Water Flow Animator — Click MWS 12_347489 Inflow/Outflow Gates, Downhill Rivers & Mayurakshi Canal](media/11_mws_inflow_outflow_rivers_canals.png)
+
+### Animated Walkthrough — Live Flowing Rivers/Canals/Streams, 14-Day Monsoon Runoff & Waterbodies Filling/Drying
+
+![Animated Clip 3 — Live Water Flow, 14-Day Water Balance & Waterbodies Kharif-Rabi-Zaid Cycle](media/clip_03_animated_water_flow_wb_and_waterbodies.gif)
+
+*(Full HD 1920×1080 YouTube video version: [`media/clip_03_animated_water_flow_wb_and_waterbodies.mp4`](media/clip_03_animated_water_flow_wb_and_waterbodies.mp4))*
 
 ![Water Flow Visualization — Strahler Stream Arrows, Raindrop Trace, Elevation Profile & DEM Runoff Corridors](media/10_water_flow_arrows_and_raindrop_trace.png)
 

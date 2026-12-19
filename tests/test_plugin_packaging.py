@@ -106,12 +106,32 @@ def _install_fake_qgis():
         def __init__(self, s=""):
             self.s = s
 
+    class QTimer:
+        def __init__(self, parent=None):
+            self.parent = parent
+            self._interval = 100
+            self._active = False
+            self.timeout = _FakeSignal()
+
+        def setInterval(self, ms):
+            self._interval = int(ms)
+
+        def start(self):
+            self._active = True
+
+        def stop(self):
+            self._active = False
+
+        def isActive(self):
+            return self._active
+
     qtcore_mod.Qt = Qt
     qtcore_mod.QVariant = QVariant
     qtcore_mod.QDate = QDate
     qtcore_mod.QTime = QTime
     qtcore_mod.QDateTime = QDateTime
     qtcore_mod.QThread = QThread
+    qtcore_mod.QTimer = QTimer
     qtcore_mod.QUrl = QUrl
     qtcore_mod.pyqtSignal = lambda *args, **kwargs: _SignalDescriptor()
 
@@ -175,6 +195,7 @@ def _install_fake_qgis():
             self._data = {}
             self._flags = 0
             self._check_state = 0
+            self._value = 0
             self.clicked = _FakeSignal()
             self.toggled = _FakeSignal()
             self.triggered = _FakeSignal()
@@ -183,6 +204,15 @@ def _install_fake_qgis():
             self.currentIndexChanged = _FakeSignal()
             self.currentItemChanged = _FakeSignal()
             self.itemClicked = _FakeSignal()
+            self.valueChanged = _FakeSignal()
+
+        def setValue(self, v):
+            self._value = int(v)
+            if not self._signals_blocked:
+                self.valueChanged.emit(self._value)
+
+        def value(self):
+            return self._value
 
         def blockSignals(self, v):
             self._signals_blocked = bool(v)
@@ -406,6 +436,7 @@ def _install_fake_qgis():
         "QProgressBar",
         "QPushButton",
         "QScrollArea",
+        "QSlider",
         "QSplitter",
         "QTabWidget",
         "QTextBrowser",
@@ -865,6 +896,11 @@ def _install_fake_qgis():
         def __init__(self, uri, name, provider):
             super().__init__(uri, name, provider)
             self._dp = _MockVectorProvider(self)
+            low = str(uri).lower()
+            if low.startswith("linestring") or low.startswith("multilinestring"):
+                self._geom_type = 1
+            elif low.startswith("point") or low.startswith("multipoint"):
+                self._geom_type = 0
 
     class QgsRasterLayer(_BaseLayer):
         def __init__(self, uri, name, provider, sample_fn=None):
@@ -897,6 +933,9 @@ def _install_fake_qgis():
 
         def insertLayer(self, _idx, lyr):
             self.layers.insert(0, lyr)
+
+        def addLayer(self, lyr):
+            self.layers.append(lyr)
 
         def layerOrder(self):
             out = list(self.layers)
@@ -1064,14 +1103,61 @@ def _install_fake_qgis():
         def classes(self):
             return list(self.entries)
 
+    class QgsRenderContext:
+        pass
+
     class QgsCategorizedSymbolRenderer:
         def __init__(self, field, categories):
             self.field = field
-            self.categories = list(categories)
+            self._categories = list(categories)
+
+        def categories(self):
+            return list(self._categories)
+
+        def symbols(self, _ctx=None):
+            return [c.symbol() for c in self._categories]
+
+    class QgsSingleSymbolRenderer:
+        def __init__(self, sym):
+            self._sym = sym
+
+        def symbol(self):
+            return self._sym
+
+        def symbols(self, _ctx=None):
+            return [self._sym]
 
     class QgsRendererCategory:
         def __init__(self, val, sym, label):
             self.val, self.sym, self.label = val, sym, label
+
+        def symbol(self):
+            return self.sym
+
+    class QgsMarkerLineSymbolLayer:
+        def __init__(self, rotate=True, interval=10.0):
+            self._rotate = rotate
+            self._interval = float(interval)
+            self._offset = 0.0
+            self._sub = None
+
+        def setInterval(self, iv):
+            self._interval = float(iv)
+
+        def interval(self):
+            return self._interval
+
+        def setOffsetAlongLine(self, off):
+            self._offset = float(off)
+
+        def offsetAlongLine(self):
+            return self._offset
+
+        def setRotateMarker(self, v):
+            self._rotate = bool(v)
+
+        def setSubSymbol(self, s):
+            self._sub = s
 
     class QgsRaster:
         class IdentifyFormat:
@@ -1205,8 +1291,17 @@ def _install_fake_qgis():
             pass
 
     class _Sym:
+        def __init__(self):
+            self._layers = []
+
         def setOpacity(self, _o):
             pass
+
+        def appendSymbolLayer(self, sl):
+            self._layers.append(sl)
+
+        def symbolLayers(self):
+            return list(self._layers)
 
     core_mod.QgsApplication = QgsApplication
     core_mod.QgsCategorizedSymbolRenderer = QgsCategorizedSymbolRenderer
@@ -1230,6 +1325,7 @@ def _install_fake_qgis():
     core_mod.QgsLineSymbol = types.SimpleNamespace(createSimple=lambda _d: _Sym())
     core_mod.QgsLocatorFilter = QgsLocatorFilter
     core_mod.QgsLocatorResult = QgsLocatorResult
+    core_mod.QgsMarkerLineSymbolLayer = QgsMarkerLineSymbolLayer
     core_mod.QgsMarkerSymbol = types.SimpleNamespace(createSimple=lambda _d: _Sym())
     core_mod.QgsPalettedRasterRenderer = QgsPalettedRasterRenderer
     core_mod.QgsPointXY = QgsPointXY
@@ -1253,9 +1349,11 @@ def _install_fake_qgis():
     core_mod.QgsRaster = QgsRaster
     core_mod.QgsRasterLayer = QgsRasterLayer
     core_mod.QgsRectangle = QgsRectangle
+    core_mod.QgsRenderContext = QgsRenderContext
     core_mod.QgsRendererCategory = QgsRendererCategory
-    core_mod.QgsRendererRange = lambda lo, hi, sym, lbl: (lo, hi, lbl)
+    core_mod.QgsRendererRange = lambda lo, hi, sym, lbl: types.SimpleNamespace(lo=lo, hi=hi, lbl=lbl, symbol=lambda: sym)
     core_mod.QgsSettings = QgsSettings
+    core_mod.QgsSingleSymbolRenderer = QgsSingleSymbolRenderer
     core_mod.QgsUnitTypes = QgsUnitTypes
     core_mod.QgsVectorLayer = QgsVectorLayer
     core_mod.QgsWkbTypes = QgsWkbTypes
@@ -1777,6 +1875,113 @@ class TestCoreStackPluginPackagingAndLifecycle(unittest.TestCase):
             wf_info = run_raindrop_and_stream_flow_trace_qgis(24.20, 87.10, dem_layer=r_dem, scope_id="test")
             self.assertGreater(wf_info["total_flow_km"], 0.5)
             self.assertIn("data:image/png;base64,", render_water_flow_trace_html(wf_info))
+
+            # Verify v0.4.0 Live Hydrological Animation Controller, Oriented Rivers/Canals,
+            # MWS Inflow/Outflow, 14-Day Water Balance & Seasonal Waterbodies Fill/Dry Cycles
+            from corestack_qgis.qgis_integrations import (
+                build_fortnightly_wb_animation_layer_qgis,
+                build_oriented_channel_layer_qgis,
+                build_waterbodies_seasonal_animation_layer_qgis,
+                render_mws_inflow_outflow_html,
+                run_mws_inflow_outflow_qgis,
+            )
+
+            riv_fc = {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {"rivname": "Mayurakshi"},
+                        "geometry": {"type": "LineString", "coordinates": [[87.15, 24.05], [87.15, 24.22]]},
+                    }
+                ],
+            }
+            riv_lyr, riv_meta = build_oriented_channel_layer_qgis(
+                "Rivers — Animated Flow", riv_fc, kind="river", dem_layer=r_dem, scope_id="test"
+            )
+            self.assertEqual(riv_meta["flipped_segments"], 1)
+            self.assertEqual(riv_lyr.customProperty("corestack/animated_flow", ""), "1")
+
+            # Advance flow phase via CoreStackHydroAnimationController and verify C++ marker offsets move!
+            moved = plugin.anim_controller.advance_flow_phase(0.25)
+            self.assertGreaterEqual(moved, 1)
+
+            mws_polys = {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {"uid": "12_100", "area_in_ha": 400.0},
+                        "geometry": {"type": "Polygon", "coordinates": [[[87.09, 24.14], [87.18, 24.14], [87.18, 24.20], [87.09, 24.20], [87.09, 24.14]]]},
+                    },
+                    {
+                        "type": "Feature",
+                        "properties": {"uid": "12_200", "area_in_ha": 500.0},
+                        "geometry": {"type": "Polygon", "coordinates": [[[87.09, 24.08], [87.18, 24.08], [87.18, 24.14], [87.09, 24.14], [87.09, 24.08]]]},
+                    },
+                ],
+            }
+            mws_conn = {
+                "type": "FeatureCollection",
+                "features": [
+                    {"type": "Feature", "properties": {"uid": "12_100", "downstream": ["12_200"], "upstream": []}, "geometry": {"type": "Point", "coordinates": [87.13, 24.17]}},
+                    {"type": "Feature", "properties": {"uid": "12_200", "downstream": [], "upstream": ["12_100"]}, "geometry": {"type": "Point", "coordinates": [87.13, 24.11]}},
+                ],
+            }
+            mws_io = run_mws_inflow_outflow_qgis(
+                "12_200", mws_polys, connectivity_fc=mws_conn, river_fc=riv_fc, dem_layer=r_dem, scope_id="test"
+            )
+            self.assertIn("12_100", mws_io["immediate_upstream_uids"])
+            self.assertIn("Water Inflow &amp; Outflow", render_mws_inflow_outflow_html(mws_io))
+
+            wb_anim_fc = {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {
+                            "uid": "12_200",
+                            "2025-05-15": json.dumps({"Precipitation": 8.0, "RunOff": 1.0, "DeltaG": -12.0, "G": 95.0}),
+                            "2025-07-15": json.dumps({"Precipitation": 190.0, "RunOff": 82.0, "DeltaG": 45.0, "G": 160.0}),
+                        },
+                        "geometry": {"type": "Polygon", "coordinates": [[[87.09, 24.08], [87.18, 24.08], [87.18, 24.14], [87.09, 24.14], [87.09, 24.08]]]},
+                    }
+                ],
+            }
+            wb_built = build_fortnightly_wb_animation_layer_qgis(wb_anim_fc, metric="RunOff", scope_id="test")
+            self.assertEqual(len(wb_built["steps"]), 2)
+            seen_frames = []
+            plugin.anim_controller.set_frame_callback(lambda i, m: seen_frames.append((i, m["col_name"])))
+            plugin.anim_controller.configure_time_series(
+                mode="wb:RunOff",
+                layer_id=wb_built["layer"].id(),
+                steps=wb_built["steps"],
+                renderer_builder=wb_built["renderer_builder"],
+            )
+            plugin.anim_controller.step_frame(1)
+            self.assertEqual(seen_frames[-1][0], 1)
+
+            swb_anim_fc = {
+                "type": "FeatureCollection",
+                "features": [
+                    {
+                        "type": "Feature",
+                        "properties": {"uid": "wb1", "category": "5000-10000", "k_25-26": 90.0, "kr_25-26": 45.0, "krz_25-26": 2.0},
+                        "geometry": {"type": "Polygon", "coordinates": [[[87.10, 24.10], [87.11, 24.10], [87.11, 24.11], [87.10, 24.11], [87.10, 24.10]]]},
+                    }
+                ],
+            }
+            swb_built = build_waterbodies_seasonal_animation_layer_qgis(swb_anim_fc, scope_id="test")
+            self.assertEqual(len(swb_built["steps"]), 3)
+            plugin.anim_controller.configure_time_series(
+                mode="swb:seasonal",
+                layer_id=swb_built["layer"].id(),
+                steps=swb_built["steps"],
+                renderer_builder=swb_built["renderer_builder"],
+            )
+            plugin.anim_controller.step_frame(2)
+            self.assertEqual(plugin.anim_controller.current_frame, 2)
+            plugin.anim_controller.stop()
 
             vl = QgsVectorLayer("memory", "Drought", "ogr")
             vl._fields.append(QgsField("w_sev_2022", QVariant.Int))

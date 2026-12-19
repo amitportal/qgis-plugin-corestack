@@ -37,6 +37,7 @@ from .core import (
     load_stac_catalog_index,
     load_stac_metadata_registry,
 )
+from .animation import CoreStackHydroAnimationController
 from .locator import CoreStackLocatorFilter
 from .map_tool import CoreStackInspectorMapTool
 from .processing_provider import CoreStackProcessingProvider
@@ -74,6 +75,7 @@ class CoreStackQgisPlugin:
         self.provider: Optional[CoreStackProcessingProvider] = None
         self._rubber_band: Optional[QgsRubberBand] = None
         self._point_marker: Optional[QgsRubberBand] = None
+        self.anim_controller = CoreStackHydroAnimationController(self.iface)
         self._actions = []
         self._inspect_action: Optional[QAction] = None
         self._prev_map_tool = None
@@ -119,6 +121,8 @@ class CoreStackQgisPlugin:
             registry.addProvider(self.provider)
 
     def unload(self):
+        if hasattr(self, "anim_controller") and self.anim_controller is not None:
+            self.anim_controller.stop()
         self.set_inspect_tool_active(False)
         self.clear_highlights()
         if self.locator_filter is not None and hasattr(self.iface, "deregisterLocatorFilter"):

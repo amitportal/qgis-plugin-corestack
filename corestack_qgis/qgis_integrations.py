@@ -54,14 +54,18 @@ from qgis.PyQt.QtGui import QColor, QFont
 
 from .core import (
     NRM_SUITABILITY_PRESETS,
+    analyze_mws_inflow_outflow,
     compute_custom_raster_rule_grid,
     compute_nrm_suitability_grid,
     compute_numeric_distribution,
+    extract_fortnightly_water_balance_series,
+    extract_waterbody_seasonal_series,
     extract_year_from_layer_name,
     html_chart_img,
     html_horizontal_bars,
     infer_corestack_layer_key,
     interpret_raster_value,
+    orient_channels_downhill,
     render_histogram_png_base64,
     render_sparkline_png_base64,
     sample_flow_elevation_profile,
@@ -69,7 +73,7 @@ from .core import (
     trace_dem_raindrop_path,
     trace_drainage_stream_network,
 )
-from .styling import make_directional_arrow_line_symbol
+from .styling import apply_canal_flow_style, apply_river_flow_style, make_directional_arrow_line_symbol
 
 _CHOROPLETH_RAMP = ("#eff3ff", "#bdd7e7", "#6baed6", "#3182bd", "#08519c")
 _LOG = logging.getLogger(__name__)
@@ -454,6 +458,8 @@ def create_categorized_memory_layer(
     layer.updateExtents()
     if analytic_id and hasattr(layer, "setCustomProperty"):
         layer.setCustomProperty("corestack/analytic_id", analytic_id)
+    if directional_arrows and geom_family == "LineString" and hasattr(layer, "setCustomProperty"):
+        layer.setCustomProperty("corestack/animated_flow", "1")
 
     try:
         categories = []
@@ -1394,6 +1400,362 @@ def run_terrain_surface_flow_simulation_qgis(
         "lines_layer": lines_layer,
         "sinks_layer": sinks_layer,
         "summary": sim["summary"],
+    }
+
+
+def build_oriented_channel_layer_qgis(
+    title: str,
+    fc: Dict[str, Any],
+    *,
+    kind: str = "river",
+    dem_layer: Optional[QgsRasterLayer] = None,
+    reference_drainage_fc: Optional[Dict[str, Any]] = None,
+    scope_id: str = "map",
+) -> Tuple[QgsVectorLayer, Dict[str, Any]]:
+    """Orient River or Canal polylines downhill and load them with animated directional flow styling."""
+    if dem_layer is None:
+        dem_layer = find_best_loaded_dem_layer()
+    dem_fn = _make_dem_point_sampler(dem_layer) if dem_layer is not None else None
+    ref_feats = (reference_drainage_fc or {}).get("features") or None
+    if ref_feats is None:
+        d_lyr = find_best_loaded_drainage_layer()
+        if d_lyr is not None:
+            ref_feats = _extract_vector_layer_features_wgs84(d_lyr)
+
+    oriented = orient_channels_downhill(
+        fc.get("features") or (),
+        dem_sample_fn=dem_fn,
+        reference_drainage_features=ref_feats,
+    )
+    is_canal = kind.lower() == "canal"
+    layer = create_categorized_memory_layer(
+        title,
+        oriented["feature_collection"],
+        category_field="flow_role",
+        category_colors={"Channel": "#7c3aed" if is_canal else "#1d4ed8"},
+        group_name="Water Flow & Hydrology",
+        analytic_id=f"oriented_{kind}:{scope_id}",
+        replace_existing=True,
+        directional_arrows=True,
+    )
+    if is_canal:
+        apply_canal_flow_style(layer)
+    else:
+        apply_river_flow_style(layer)
+    return layer, oriented
+
+
+def run_mws_inflow_outflow_qgis(
+    mws_uid: str,
+    mws_poly_fc: Dict[str, Any],
+    *,
+    connectivity_fc: Optional[Dict[str, Any]] = None,
+    drainage_fc: Optional[Dict[str, Any]] = None,
+    river_fc: Optional[Dict[str, Any]] = None,
+    canal_fc: Optional[Dict[str, Any]] = None,
+    dem_layer: Optional[QgsRasterLayer] = None,
+    scope_id: str = "map",
+) -> Dict[str, Any]:
+    """Visualize how water enters a clicked MWS, moves inside it, and exits to downstream MWS/rivers."""
+    if dem_layer is None:
+        dem_layer = find_best_loaded_dem_layer()
+    dem_fn = _make_dem_point_sampler(dem_layer) if dem_layer is not None else None
+
+    drain_feats = list((drainage_fc or {}).get("features") or [])
+    if not drain_feats:
+        d_lyr = find_best_loaded_drainage_layer()
+        if d_lyr is not None:
+            drain_feats = _extract_vector_layer_features_wgs84(d_lyr)
+
+    river_feats = list((river_fc or {}).get("features") or [])
+    if river_feats:
+        river_feats = orient_channels_downhill(
+            river_feats, dem_sample_fn=dem_fn, reference_drainage_features=drain_feats or None
+        )["feature_collection"]["features"]
+
+    canal_feats = list((canal_fc or {}).get("features") or [])
+    if canal_feats:
+        canal_feats = orient_channels_downhill(
+            canal_feats, dem_sample_fn=dem_fn, reference_drainage_features=drain_feats or None
+        )["feature_collection"]["features"]
+
+    res = analyze_mws_inflow_outflow(
+        mws_uid,
+        mws_poly_fc.get("features") or (),
+        connectivity_features=(connectivity_fc or {}).get("features") or (),
+        drainage_features=drain_feats,
+        river_features=river_feats,
+        canal_features=canal_feats,
+    )
+
+    catch_lyr = create_categorized_memory_layer(
+        f"MWS Inflow & Outflow Catchments ({mws_uid})",
+        res["catchments_collection"],
+        category_field="mws_flow_role",
+        category_colors={
+            "Selected Micro-Watershed": "#f59e0b",
+            "Direct Inflow MWS (Enters Here)": "#38bdf8",
+            "Upstream Ridge Catchment": "#93c5fd",
+            "Direct Receiving MWS (Exits Here)": "#10b981",
+            "Downstream Valley Cascade": "#99f6e4",
+        },
+        group_name="Water Flow & Hydrology",
+        analytic_id=f"mws_io_catchments:{scope_id}",
+        replace_existing=True,
+    )
+
+    chan_lyr = None
+    if res["channels_collection"]["features"]:
+        chan_lyr = create_categorized_memory_layer(
+            f"MWS Inflow, Internal & Outflow Channels ({mws_uid})",
+            res["channels_collection"],
+            category_field="flow_role",
+            category_colors={
+                "Inflow Channel (Entering MWS)": "#06b6d4",
+                "Internal MWS Drainage": "#2563eb",
+                "Canal Flow": "#7c3aed",
+                "Outflow Channel (Leaving MWS)": "#059669",
+            },
+            group_name="Water Flow & Hydrology",
+            analytic_id=f"mws_io_channels:{scope_id}",
+            replace_existing=True,
+            directional_arrows=True,
+            line_widths={
+                "Inflow Channel (Entering MWS)": 1.25,
+                "Internal MWS Drainage": 0.85,
+                "Canal Flow": 1.30,
+                "Outflow Channel (Leaving MWS)": 1.40,
+            },
+        )
+
+    gates_lyr = None
+    if res["gates_collection"]["features"]:
+        gates_lyr = create_categorized_memory_layer(
+            f"MWS Inflow & Outflow Boundary Gates ({mws_uid})",
+            res["gates_collection"],
+            category_field="gate_role",
+            category_colors={
+                "Inflow Entry (Water Enters MWS)": "#0284c7",
+                "Outflow Exit (Water Leaves MWS)": "#dc2626",
+            },
+            group_name="Water Flow & Hydrology",
+            analytic_id=f"mws_io_gates:{scope_id}",
+            replace_existing=True,
+        )
+
+    res["catchments_layer"] = catch_lyr
+    res["channels_layer"] = chan_lyr
+    res["gates_layer"] = gates_lyr
+    return res
+
+
+def render_mws_inflow_outflow_html(info: Dict[str, Any]) -> str:
+    """Render plain-English summary of how water enters, moves inside, and exits a clicked MWS."""
+    uid = html_lib.escape(str(info["mws_uid"]))
+    up_list = ", ".join(info.get("immediate_upstream_uids") or []) or "None (Headwater Ridge)"
+    dn_list = ", ".join(info.get("immediate_downstream_uids") or []) or "Block / Basin Outlet"
+    headwater_badge = (
+        "<span style='background:#0284c7;color:#fff;padding:1px 6px;border-radius:3px;font-size:10px;'>"
+        "Headwater Ridge MWS — 100% Local Rainfall</span>"
+        if info.get("is_headwater_ridge")
+        else f"<span style='background:#0f766e;color:#fff;padding:1px 6px;border-radius:3px;font-size:10px;'>"
+        f"Receiving Watershed ({info['total_upstream_mws']} Upstream MWS · {info['upstream_area_ha']:,.0f} ha)</span>"
+    )
+    parts = [
+        "<html><body style='font-family:sans-serif;font-size:12px;color:#1e293b;'>",
+        f"<h3 style='margin:0 0 4px 0;color:#0f4c5c;'>Water Inflow &amp; Outflow — MWS {uid}</h3>",
+        f"<div style='margin-bottom:6px;'>{headwater_badge}</div>",
+        "<div style='background:#f8fafc;border:1px solid #cbd5e1;border-radius:4px;padding:6px 8px;font-size:11px;margin-bottom:6px;'>"
+        f"<b>1. How Water Enters (Inflow):</b> {info['inflow_gate_count']} channel entry gate(s) · "
+        f"Direct Inflow MWS: <b>{html_lib.escape(up_list)}</b><br/>"
+        f"<b>2. Inside MWS {uid} ({info['mws_area_ha']:,.0f} ha):</b> "
+        f"Streams: <b>{info['internal_stream_km']:.1f} km</b>"
+        + (f" · Rivers: <b>{info['river_km']:.1f} km</b>" if info.get("river_km") else "")
+        + (f" · Canals: <b>{info['canal_km']:.1f} km</b> ({html_lib.escape(', '.join(info['canal_names']))})" if info.get("canal_km") else "")
+        + "<br/>"
+        f"<b>3. Where Water Exits (Outflow):</b> {info['outflow_gate_count']} exit pour point(s) → "
+        f"Direct Receiving MWS: <b>{html_lib.escape(dn_list)}</b> "
+        f"({info['total_downstream_mws']} downstream MWS in cascade)</div>",
+        "<p style='font-size:11px;color:#334155;'>Click <b>▶ Play</b> in the Water Flow Animator to watch live "
+        "inflow currents enter through cyan gates, traverse internal streams &amp; canals, and exit through "
+        "emerald outflow channels into downstream watersheds.</p></body></html>",
+    ]
+    return "\n".join(parts)
+
+
+def build_fortnightly_wb_animation_layer_qgis(
+    wb_fc: Dict[str, Any],
+    *,
+    metric: str = "RunOff",
+    max_steps: int = 52,
+    scope_id: str = "map",
+) -> Dict[str, Any]:
+    """Build a zero-copy multi-step memory polygon layer for live 14-day Water Balance animation."""
+    parsed = extract_fortnightly_water_balance_series(
+        wb_fc.get("features") or (),
+        metric=metric,
+        max_steps=max_steps,
+    )
+    steps = parsed["steps"]
+    breaks = parsed["breaks"]
+    diverging = parsed["diverging"]
+
+    project = QgsProject.instance()
+    analytic_id = f"anim_wb_14d:{scope_id}"
+    if hasattr(project, "mapLayers") and hasattr(project, "removeMapLayer"):
+        for existing in list(project.mapLayers().values()):
+            if existing is None:
+                continue
+            eid = existing.customProperty("corestack/analytic_id", "") if hasattr(existing, "customProperty") else ""
+            if eid == analytic_id:
+                try:
+                    project.removeMapLayer(existing.id())
+                except Exception as exc:
+                    _LOG.debug("Removing prior animated WB layer skipped: %s", exc)
+
+    layer = QgsVectorLayer("Polygon?crs=EPSG:4326", f"14-Day Water Balance ({metric})", "memory")
+    dp = layer.dataProvider()
+    col_names = [s["col_name"] for s in steps]
+    dp.addAttributes([QgsField("uid", QVariant.String)] + [QgsField(c, QVariant.Double) for c in col_names])
+    layer.updateFields()
+    qfields = layer.fields()
+
+    qfeats: List[QgsFeature] = []
+    for row in parsed["features"]:
+        qg = _geojson_to_qgs_geom(row.get("geometry"))
+        if qg is None or qg.isEmpty():
+            continue
+        qf = QgsFeature(qfields)
+        qf.setGeometry(qg)
+        qf.setAttributes([row["uid"]] + [row["values"].get(c) for c in col_names])
+        qfeats.append(qf)
+    if qfeats:
+        dp.addFeatures(qfeats)
+    layer.updateExtents()
+    if hasattr(layer, "setCustomProperty"):
+        layer.setCustomProperty("corestack/analytic_id", analytic_id)
+
+    ramp = (
+        ("#b91c1c", "#f97316", "#fef3c7", "#34d399", "#047857")
+        if diverging
+        else ("#fef3c7", "#bae6fd", "#38bdf8", "#0284c7", "#1e3a8a")
+    )
+    labels = (
+        ("High Draft (< -15 mm)", "Moderate Draft (-15 to -2 mm)", "Neutral (-2 to +2 mm)", "Recharge (+2 to +25 mm)", "Strong Recharge (> +25 mm)")
+        if diverging
+        else ("Dry / Near Zero", "Low", "Moderate", "High", "Peak Pulse")
+    )
+
+    def _make_renderer(col_name: str):
+        ranges = []
+        for idx, (lo, hi) in enumerate(breaks):
+            sym = QgsFillSymbol.createSimple(
+                {"color": ramp[idx], "outline_color": "#475569", "outline_width": "0.22"}
+            )
+            sym.setOpacity(0.74)
+            lbl = labels[idx] if idx < len(labels) else f"{lo:.1f} – {hi:.1f}"
+            ranges.append(QgsRendererRange(lo, hi, sym, lbl))
+        return QgsGraduatedSymbolRenderer(col_name, ranges)
+
+    layer.setRenderer(_make_renderer(col_names[0]))
+    root = project.layerTreeRoot() if hasattr(project, "layerTreeRoot") else None
+    if root is not None:
+        top = root.findGroup("CoRE Stack") or root.insertGroup(0, "CoRE Stack")
+        sub = top.findGroup("Water Flow & Hydrology") or top.insertGroup(0, "Water Flow & Hydrology")
+        project.addMapLayer(layer, False)
+        sub.addLayer(layer)
+    else:
+        project.addMapLayer(layer)
+
+    return {
+        "layer": layer,
+        "steps": steps,
+        "metric": metric,
+        "renderer_builder": _make_renderer,
+        "feature_count": len(qfeats),
+    }
+
+
+def build_waterbodies_seasonal_animation_layer_qgis(
+    swb_fc: Dict[str, Any],
+    *,
+    scope_id: str = "map",
+) -> Dict[str, Any]:
+    """Build a zero-copy memory polygon layer animating Surface Water Bodies filling & drying (Kharif->Rabi->Zaid)."""
+    parsed = extract_waterbody_seasonal_series(swb_fc.get("features") or ())
+    steps = parsed["steps"]
+
+    project = QgsProject.instance()
+    analytic_id = f"anim_swb_seasonal:{scope_id}"
+    if hasattr(project, "mapLayers") and hasattr(project, "removeMapLayer"):
+        for existing in list(project.mapLayers().values()):
+            if existing is None:
+                continue
+            eid = existing.customProperty("corestack/analytic_id", "") if hasattr(existing, "customProperty") else ""
+            if eid == analytic_id:
+                try:
+                    project.removeMapLayer(existing.id())
+                except Exception as exc:
+                    _LOG.debug("Removing prior animated SWB layer skipped: %s", exc)
+
+    layer = QgsVectorLayer("Polygon?crs=EPSG:4326", "Waterbodies Fill & Dry Cycle (Kharif → Zaid)", "memory")
+    dp = layer.dataProvider()
+    col_names = [s["col_name"] for s in steps]
+    dp.addAttributes(
+        [QgsField("wb_id", QVariant.String), QgsField("category_sq_m", QVariant.String)]
+        + [QgsField(c, QVariant.Double) for c in col_names]
+    )
+    layer.updateFields()
+    qfields = layer.fields()
+
+    qfeats: List[QgsFeature] = []
+    for row in parsed["features"]:
+        qg = _geojson_to_qgs_geom(row.get("geometry"))
+        if qg is None or qg.isEmpty():
+            continue
+        qf = QgsFeature(qfields)
+        qf.setGeometry(qg)
+        qf.setAttributes([row["wb_id"], row["category_sq_m"]] + [row["values"].get(c, 0.0) for c in col_names])
+        qfeats.append(qf)
+    if qfeats:
+        dp.addFeatures(qfeats)
+    layer.updateExtents()
+    if hasattr(layer, "setCustomProperty"):
+        layer.setCustomProperty("corestack/analytic_id", analytic_id)
+
+    tiers = [
+        (-0.1, 2.0, "Dry / Parched Bed (0–2%)", "#fef3c7", "#d97706", "0.35", 0.50),
+        (2.0, 25.0, "Shallow / Shrinking (2–25%)", "#bae6fd", "#0284c7", "0.35", 0.78),
+        (25.0, 55.0, "Moderately Filled (25–55%)", "#38bdf8", "#0369a1", "0.45", 0.88),
+        (55.0, 80.0, "Well-Filled Tank (55–80%)", "#0284c7", "#1e40af", "0.55", 0.94),
+        (80.0, 101.0, "Brimming / Perennial (80–100%)", "#1e3a8a", "#38bdf8", "0.70", 0.98),
+    ]
+
+    def _make_renderer(col_name: str):
+        ranges = []
+        for lo, hi, lbl, fill_c, out_c, ow, op in tiers:
+            sym = QgsFillSymbol.createSimple(
+                {"color": fill_c, "outline_color": out_c, "outline_width": ow}
+            )
+            sym.setOpacity(op)
+            ranges.append(QgsRendererRange(lo, hi, sym, lbl))
+        return QgsGraduatedSymbolRenderer(col_name, ranges)
+
+    layer.setRenderer(_make_renderer(col_names[0]))
+    root = project.layerTreeRoot() if hasattr(project, "layerTreeRoot") else None
+    if root is not None:
+        top = root.findGroup("CoRE Stack") or root.insertGroup(0, "CoRE Stack")
+        sub = top.findGroup("Water Flow & Hydrology") or top.insertGroup(0, "Water Flow & Hydrology")
+        project.addMapLayer(layer, False)
+        sub.insertLayer(0, layer)
+    else:
+        project.addMapLayer(layer)
+
+    return {
+        "layer": layer,
+        "steps": steps,
+        "renderer_builder": _make_renderer,
+        "feature_count": len(qfeats),
     }
 
 

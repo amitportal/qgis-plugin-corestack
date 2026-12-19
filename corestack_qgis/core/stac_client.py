@@ -43,7 +43,7 @@ MIRROR_STAC_ROOT_URL = (
     "https://spatio-temporal-asset-catalog.s3.ap-south-1.amazonaws.com/"
     "CorestackCatalogs_merged_collection/catalog.json"
 )
-USER_AGENT = "CoREStack-QGIS-Plugin/0.3.2 (+https://core-stack.org)"
+USER_AGENT = "CoREStack-QGIS-Plugin/0.4.0 (+https://core-stack.org)"
 
 _YEAR_SUFFIX_RE = re.compile(r"^(?P<base>.+?)_(?P<year>(?:19|20)\d{2})(?:_(?P<year2>(?:19|20)\d{2}))?$")
 _DUP_EPSG_RE = re.compile(r"^(?:EPSG:)+(\d+)$", re.IGNORECASE)
@@ -332,6 +332,15 @@ class ParsedStacItem:
         return bool(self.data_href)
 
 
+def sanitize_stac_url(url: str) -> str:
+    """Fix CoRE Stack STAC URL quirks (e.g. stray space in '/geoserver/river /ows?...typeName=river :...')."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    cleaned = re.sub(r"\s+([/:])", r"\1", raw)
+    return cleaned.replace(" ", "%20")
+
+
 def parse_stac_item_doc(doc: Dict[str, Any], item_url: str) -> ParsedStacItem:
     props = doc.get("properties") or {}
     assets = doc.get("assets") or {}
@@ -365,7 +374,7 @@ def parse_stac_item_doc(doc: Dict[str, Any], item_url: str) -> ParsedStacItem:
         start_datetime=str(props.get("start_datetime") or ""),
         end_datetime=str(props.get("end_datetime") or ""),
         keywords=[str(k) for k in kws],
-        data_href=str(data_asset.get("href") or ""),
+        data_href=sanitize_stac_url(str(data_asset.get("href") or "")),
         data_media_type=str(data_asset.get("type") or ""),
         style_href=normalize_qml_url(str(style_asset.get("href") or "")),
         thumbnail_href=str(thumb_asset.get("href") or ""),
@@ -482,7 +491,7 @@ class CoreStackStacClient:
     # ------------------------------------------------------------------
 
     def _default_get_bytes(self, url: str, timeout: int) -> bytes:
-        current_url = url
+        current_url = sanitize_stac_url(url)
         ctx = ssl.create_default_context()
         for _ in range(6):
             parsed = urllib.parse.urlsplit(current_url)

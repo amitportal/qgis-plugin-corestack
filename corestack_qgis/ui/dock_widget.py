@@ -38,6 +38,7 @@ from qgis.PyQt.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSlider,
     QSplitter,
     QTabWidget,
     QTextBrowser,
@@ -56,10 +57,12 @@ from ..core import (
     build_stac_place_dossier,
     dossier_to_html,
     evaluate_mws_stress_and_opportunities,
+    extract_mws_uid,
     get_methodology_bundle,
     infer_corestack_layer_key,
     match_bundle_to_block_series,
     parse_coordinate,
+    point_in_geometry,
     resolve_field_alias,
     resolve_location_code,
     resolve_stacd_lineage,
@@ -70,6 +73,9 @@ from ..core import (
 from ..inspector import inspect_loaded_qgis_layers, render_inspector_html
 from ..qgis_integrations import (
     apply_indicator_choropleth_qgis,
+    build_fortnightly_wb_animation_layer_qgis,
+    build_oriented_channel_layer_qgis,
+    build_waterbodies_seasonal_animation_layer_qgis,
     compute_polygon_aoi_breakdown_qgis,
     configure_temporal_properties_on_loaded_layers,
     create_categorized_memory_layer,
@@ -79,9 +85,11 @@ from ..qgis_integrations import (
     find_best_loaded_drainage_layer,
     render_aoi_breakdown_html,
     render_indicator_explorer_html,
+    render_mws_inflow_outflow_html,
     render_surface_flow_simulation_html,
     render_water_flow_trace_html,
     run_custom_suitability_layer_qgis,
+    run_mws_inflow_outflow_qgis,
     run_nrm_suitability_layer_qgis,
     run_raindrop_and_stream_flow_trace_qgis,
     run_terrain_surface_flow_simulation_qgis,
@@ -91,6 +99,7 @@ from ..styling import apply_drainage_flow_arrows_style
 from ..qt_compat import (
     CHECKED,
     EXTENDED_SELECTION,
+    HORIZONTAL,
     ITEM_IS_USER_CHECKABLE,
     KEEP_ASPECT_RATIO,
     SCROLLBAR_ALWAYS_OFF,
@@ -217,6 +226,9 @@ class CoreStackDockWidget(QDockWidget):
         self._populate_pan_india_dropdown()
         self._populate_analyze_ui()
         self._update_active_block_banner()
+        anim = getattr(self._plugin, "anim_controller", None)
+        if anim is not None:
+            anim.set_frame_callback(self._on_animation_frame_updated)
 
     def showEvent(self, event):
         try:
@@ -458,21 +470,30 @@ class CoreStackDockWidget(QDockWidget):
         lay.addWidget(self.inspected_feature_combo)
 
         feat_row = QHBoxLayout()
-        self.select_in_qgis_btn = QPushButton("Select on Map", inner)
+        self.select_in_qgis_btn = QPushButton("Select", inner)
+        self.select_in_qgis_btn.setToolTip("Select the clicked feature in QGIS")
         self.select_in_qgis_btn.setEnabled(False)
         self.select_in_qgis_btn.clicked.connect(self._on_select_inspected_in_qgis)
-        self.zoom_feature_btn = QPushButton("Zoom to Feature", inner)
+        self.zoom_feature_btn = QPushButton("Zoom", inner)
+        self.zoom_feature_btn.setToolTip("Zoom canvas to the clicked feature")
         self.zoom_feature_btn.setEnabled(False)
         self.zoom_feature_btn.clicked.connect(self._on_zoom_inspected_feature)
-        self.trace_from_inspector_btn = QPushButton("Trace Water Flow", inner)
+        self.trace_from_inspector_btn = QPushButton("Raindrop Flow", inner)
         self.trace_from_inspector_btn.setToolTip(
             "Trace how water flows from this clicked point (overland hillslope -> stream -> river outlet + upstream tributaries)"
         )
         self.trace_from_inspector_btn.setEnabled(False)
         self.trace_from_inspector_btn.clicked.connect(self._on_trace_from_inspector)
+        self.mws_io_from_inspector_btn = QPushButton("MWS In/Out", inner)
+        self.mws_io_from_inspector_btn.setToolTip(
+            "Show how water enters this Micro-Watershed (upstream inflows & entry gates) and where it exits (outflow & downstream cascade)"
+        )
+        self.mws_io_from_inspector_btn.setEnabled(False)
+        self.mws_io_from_inspector_btn.clicked.connect(self._on_mws_io_from_inspector)
         feat_row.addWidget(self.select_in_qgis_btn)
         feat_row.addWidget(self.zoom_feature_btn)
         feat_row.addWidget(self.trace_from_inspector_btn)
+        feat_row.addWidget(self.mws_io_from_inspector_btn)
         lay.addLayout(feat_row)
 
         self.inspector_browser = QTextBrowser(inner)
@@ -572,25 +593,31 @@ class CoreStackDockWidget(QDockWidget):
         sl.addLayout(filter_row)
         lay.addWidget(stress_box)
 
-        # 2. Water Flow Visualization, Stream Arrows & Raindrop Simulator
-        net_box = QGroupBox("2. Water Flow, Stream Arrows && Raindrop Simulator", top_inner)
+        # 2. Live Water Flow, MWS In/Out & Time-Series Animator
+        net_box = QGroupBox("2. Live Water Flow, MWS In/Out && Time-Series Animator", top_inner)
         nl_v = QVBoxLayout(net_box)
         nl = QHBoxLayout()
         self.trace_uid_input = QLineEdit(net_box)
         self.trace_uid_input.setPlaceholderText("Click map with Inspector — or enter 'lat, lon' or MWS UID")
-        self.trace_network_btn = QPushButton("Trace Flow", net_box)
+        self.trace_network_btn = QPushButton("Raindrop", net_box)
         self.trace_network_btn.setToolTip(
-            "Drop a raindrop at clicked/entered lat,lon (overland DEM + stream network + tributaries) or trace an MWS UID"
+            "Drop a raindrop at clicked/entered lat,lon (overland DEM + stream network + tributaries)"
         )
         self.trace_network_btn.clicked.connect(self._on_trace_water_flow)
+        self.mws_network_btn = QPushButton("MWS In/Out", net_box)
+        self.mws_network_btn.setToolTip(
+            "Show how water enters the clicked Micro-Watershed (upstream inflows & entry gates), moves inside it, and exits downstream"
+        )
+        self.mws_network_btn.clicked.connect(self._on_run_mws_inflow_outflow)
         nl.addWidget(self.trace_uid_input, 1)
         nl.addWidget(self.trace_network_btn)
+        nl.addWidget(self.mws_network_btn)
         nl_v.addLayout(nl)
 
         flow_btns = QHBoxLayout()
-        self.stream_arrows_btn = QPushButton("Stream Arrows", net_box)
+        self.stream_arrows_btn = QPushButton("Streams+Rivers+Canals", net_box)
         self.stream_arrows_btn.setToolTip(
-            "Load or style Drainage Lines with Strahler-ordered directional flow arrowheads (>)"
+            "Load & orient Drainage Lines, Rivers, and Canals downhill with live animated directional flow arrows"
         )
         self.stream_arrows_btn.clicked.connect(self._on_style_stream_flow_arrows)
         self.terrain_flow_btn = QPushButton("Terrain Flow (DEM)", net_box)
@@ -598,15 +625,66 @@ class CoreStackDockWidget(QDockWidget):
             "Simulate D8 hillslope flow arrows, valley runoff corridors & ponding sinks from any loaded or CoRE Stack DEM"
         )
         self.terrain_flow_btn.clicked.connect(self._on_simulate_terrain_flow)
-        self.mws_network_btn = QPushButton("MWS Catchments", net_box)
-        self.mws_network_btn.setToolTip(
-            "Trace upstream ridge and downstream valley Micro-Watershed polygons & directed flow links"
-        )
-        self.mws_network_btn.clicked.connect(self._on_trace_watershed_network)
         flow_btns.addWidget(self.stream_arrows_btn)
         flow_btns.addWidget(self.terrain_flow_btn)
-        flow_btns.addWidget(self.mws_network_btn)
         nl_v.addLayout(flow_btns)
+
+        anim_mode_row = QHBoxLayout()
+        self.anim_mode_combo = _compact_combo(QComboBox(net_box))
+        self.anim_mode_combo.addItem("Flowing Streams, Rivers & Canals Only", "flow_only")
+        self.anim_mode_combo.addItem("14-Day Water Balance: Runoff (mm)", "wb:RunOff")
+        self.anim_mode_combo.addItem("14-Day Water Balance: Rainfall (mm)", "wb:Precipitation")
+        self.anim_mode_combo.addItem("14-Day Water Balance: GW Recharge/Draft (DeltaG)", "wb:DeltaG")
+        self.anim_mode_combo.addItem("14-Day Water Balance: GW Storage (G)", "wb:G")
+        self.anim_mode_combo.addItem("Waterbodies Fill & Dry (Kharif → Rabi → Zaid)", "swb:seasonal")
+        self.load_anim_btn = QPushButton("Load Cycle", net_box)
+        self.load_anim_btn.setMaximumWidth(86)
+        self.load_anim_btn.setToolTip("Prepare and animate the selected 14-day water balance or waterbody seasonal cycle")
+        self.load_anim_btn.clicked.connect(self._on_load_animation_cycle)
+        anim_mode_row.addWidget(self.anim_mode_combo, 1)
+        anim_mode_row.addWidget(self.load_anim_btn)
+        nl_v.addLayout(anim_mode_row)
+
+        transport_row = QHBoxLayout()
+        self.anim_play_btn = QPushButton("▶ Play", net_box)
+        self.anim_play_btn.setMaximumWidth(66)
+        self.anim_play_btn.setToolTip("Play or pause live water flow & time-series animation on the map canvas")
+        self.anim_play_btn.clicked.connect(self._on_toggle_animation_play)
+        self.anim_prev_btn = QPushButton("◀", net_box)
+        self.anim_prev_btn.setMaximumWidth(26)
+        self.anim_prev_btn.setToolTip("Previous time-series frame / pulse step")
+        self.anim_prev_btn.clicked.connect(lambda: self._on_step_animation(-1))
+        self.anim_slider = QSlider(HORIZONTAL, net_box)
+        self.anim_slider.setRange(0, 0)
+        self.anim_slider.setEnabled(False)
+        self.anim_slider.valueChanged.connect(self._on_animation_slider_moved)
+        self.anim_next_btn = QPushButton("▶", net_box)
+        self.anim_next_btn.setMaximumWidth(26)
+        self.anim_next_btn.setToolTip("Next time-series frame / pulse step")
+        self.anim_next_btn.clicked.connect(lambda: self._on_step_animation(1))
+        self.anim_speed_combo = QComboBox(net_box)
+        self.anim_speed_combo.setMaximumWidth(54)
+        for lbl, mult in (("0.5×", 0.5), ("1×", 1.0), ("2×", 2.0), ("4×", 4.0)):
+            self.anim_speed_combo.addItem(lbl, mult)
+        self.anim_speed_combo.setCurrentIndex(1)
+        self.anim_speed_combo.currentIndexChanged.connect(self._on_animation_speed_changed)
+        transport_row.addWidget(self.anim_play_btn)
+        transport_row.addWidget(self.anim_prev_btn)
+        transport_row.addWidget(self.anim_slider, 1)
+        transport_row.addWidget(self.anim_next_btn)
+        transport_row.addWidget(self.anim_speed_combo)
+        nl_v.addLayout(transport_row)
+
+        self.anim_hud_label = QLabel(
+            "Click <b>▶ Play</b> to animate streams/rivers/canals, or pick a 14-day / Waterbody cycle &amp; click <b>Load Cycle</b>.",
+            net_box,
+        )
+        self.anim_hud_label.setWordWrap(True)
+        self.anim_hud_label.setMinimumWidth(0)
+        self.anim_hud_label.setStyleSheet(
+            "background:#f0f9ff;border:1px solid #bae6fd;border-radius:4px;padding:4px 6px;font-size:11px;color:#0c4a6e;"
+        )
+        nl_v.addWidget(self.anim_hud_label)
         lay.addWidget(net_box)
 
         # 3. Interactive Layer & Indicator Explorer (Unlock ANY layer — including brand-new STAC layers!)
@@ -922,6 +1000,7 @@ class CoreStackDockWidget(QDockWidget):
         self.select_in_qgis_btn.setEnabled(has_vec)
         self.zoom_feature_btn.setEnabled(has_vec)
         self.trace_from_inspector_btn.setEnabled(True)
+        self.mws_io_from_inspector_btn.setEnabled(bool(res.get("mws_uid") or res.get("enclosing_block")))
         if res.get("mws_uid"):
             self.trace_uid_input.setText(f"{lat:.5f}, {lon:.5f} | {res['mws_uid']}")
         else:
@@ -941,6 +1020,7 @@ class CoreStackDockWidget(QDockWidget):
             if vh.get("mws_uid"):
                 self.trace_uid_input.setText(str(vh["mws_uid"]))
                 self.trace_from_inspector_btn.setEnabled(True)
+                self.mws_io_from_inspector_btn.setEnabled(True)
 
     def _on_select_inspected_in_qgis(self):
         vh = self.inspected_feature_combo.currentData()
@@ -968,6 +1048,19 @@ class CoreStackDockWidget(QDockWidget):
             self.trace_uid_input.setText(str(uid))
         self.tabs.setCurrentIndex(2)
         self._on_trace_water_flow()
+
+    def _on_mws_io_from_inspector(self):
+        if not self._last_inspect_result:
+            return
+        lat = self._last_inspect_result.get("lat")
+        lon = self._last_inspect_result.get("lon")
+        uid = self._last_inspect_result.get("mws_uid")
+        if uid and lat is not None and lon is not None:
+            self.trace_uid_input.setText(f"{lat:.5f}, {lon:.5f} | {uid}")
+        elif uid:
+            self.trace_uid_input.setText(str(uid))
+        self.tabs.setCurrentIndex(2)
+        self._on_run_mws_inflow_outflow()
 
     def _on_load_core_layers_here(self):
         blk = (self._last_inspect_result or {}).get("enclosing_block")
@@ -1329,33 +1422,36 @@ class CoreStackDockWidget(QDockWidget):
         return None, raw
 
     def _on_style_stream_flow_arrows(self):
-        """Style loaded Drainage Lines with Strahler directional flow arrows, or fetch active block drainage."""
-        existing = find_best_loaded_drainage_layer()
-        if existing is not None:
-            res = apply_drainage_flow_arrows_style(existing)
-            self._plugin._reveal_layer_in_tree(existing)
-            ofld = res.get("order_field") or "single-tier"
-            self.analysis_browser.setHtml(
-                f"<h3 style='margin:0 0 4px 0;color:#0f4c5c;'>Directional Water Flow Arrows Applied</h3>"
-                f"<p style='font-size:11px;'>Styled <b>{html_lib.escape(existing.name())}</b> with "
-                f"downstream-pointing flow arrowheads ({html_lib.escape(str(ofld))}, {res['classes']} tier(s)):<br/>"
-                "Sky-blue = Order 1 headwater rills · Ocean-blue = Order 2–3 feeder nalas · "
-                "Royal-blue = Order 4–5 sub-basin streams · Deep-navy = Order 6+ major channels.</p>"
-            )
-            self.status_label.setText(f"Applied directional water-flow arrows to '{existing.name()}'.")
-            return
-
+        """Load & orient Drainage Lines, Rivers, and Canals downhill with animated directional flow arrows."""
         blk = self._active_block or (self._last_inspect_result or {}).get("enclosing_block")
+        existing_drain = find_best_loaded_drainage_layer()
+
+        # Outside CoRE Stack blocks: style any already-loaded drainage/river line layer directly
         if not blk:
+            if existing_drain is not None:
+                res = apply_drainage_flow_arrows_style(existing_drain)
+                self._plugin._reveal_layer_in_tree(existing_drain)
+                ofld = res.get("order_field") or "single-tier"
+                self.analysis_browser.setHtml(
+                    "<h3 style='margin:0 0 4px 0;color:#0f4c5c;'>Animated Directional Water Flow Arrows Applied</h3>"
+                    f"<p style='font-size:11px;'>Styled <b>{html_lib.escape(existing_drain.name())}</b> with "
+                    f"animated downstream arrowheads &amp; flowing droplets ({html_lib.escape(str(ofld))}, {res['classes']} tier(s)). "
+                    "Click <b>▶ Play</b> above to animate live flow.</p>"
+                )
+                self.status_label.setText(f"Applied animated water-flow arrows to '{existing_drain.name()}'.")
+                return
             self.status_label.setText(
-                "Load any drainage/river polyline layer or select a CoRE Stack block to show Stream Flow Arrows."
+                "Load any drainage/river polyline layer or select a CoRE Stack block to show Streams, Rivers & Canals."
             )
             return
 
         scope_id = f"{blk['state']}/{blk['district']}/{blk['block']}"
+        loaded_paths = self._collect_loaded_block_vector_paths(
+            scope_id, ("drainage_lines_vector", "river_vector", "canal_vector")
+        )
 
         def _worker(emit_prog):
-            emit_prog(1, 2, f"Fetching Drainage Lines for {blk['block'].title()}...")
+            emit_prog(1, 4, f"Checking Streams, Rivers & Canals for {blk['block'].title()}...")
             _, series = self._plugin.stac_client.fetch_block_collection(
                 blk["collection_url"],
                 state=blk["state"],
@@ -1364,40 +1460,397 @@ class CoreStackDockWidget(QDockWidget):
                 api_collection_id=blk.get("api_collection_id", ""),
                 metadata_registry=self._plugin.metadata_registry,
             )
-            ser = next((s for s in series if s.layer_key == "drainage_lines_vector"), None)
-            if ser is None:
-                raise ValueError(f"Drainage Lines layer is not published yet for {blk['block']}.")
-            item = self._plugin.stac_client.fetch_item(ser.latest_item().href)
-            emit_prog(2, 2, "Caching Drainage Lines and applying flow arrows...")
-            path = self._plugin.stac_client.download_item_data(
-                item, layer_key="drainage_lines_vector", scope=scope_id
+            by_key = {s.layer_key: s for s in series}
+            out: Dict[str, Any] = {"drain": None, "river_fc": None, "canal_fc": None, "drain_fc": None}
+
+            if "drainage_lines_vector" in loaded_paths:
+                p_d = loaded_paths["drainage_lines_vector"]
+                out["drain_fc"] = json.loads(p_d.read_text(encoding="utf-8", errors="replace"))
+            elif "drainage_lines_vector" in by_key:
+                emit_prog(2, 4, "Loading Drainage Lines stream network...")
+                d_ser = by_key["drainage_lines_vector"]
+                d_item = self._plugin.stac_client.fetch_item(d_ser.latest_item().href)
+                if d_item.is_direct_loadable:
+                    p_d = self._plugin.stac_client.download_item_data(
+                        d_item, layer_key="drainage_lines_vector", scope=scope_id
+                    )
+                    out["drain"] = (d_item, p_d, d_ser)
+                    out["drain_fc"] = json.loads(p_d.read_text(encoding="utf-8", errors="replace"))
+
+            if "river_vector" in loaded_paths:
+                out["river_fc"] = json.loads(loaded_paths["river_vector"].read_text(encoding="utf-8", errors="replace"))
+            elif "river_vector" in by_key:
+                emit_prog(3, 4, "Loading & orienting Rivers downhill...")
+                r_item = self._plugin.stac_client.fetch_item(by_key["river_vector"].latest_item().href)
+                if r_item.is_direct_loadable:
+                    p_r = self._plugin.stac_client.download_item_data(
+                        r_item, layer_key="river_vector", scope=scope_id
+                    )
+                    out["river_fc"] = json.loads(p_r.read_text(encoding="utf-8", errors="replace"))
+
+            if "canal_vector" in loaded_paths:
+                out["canal_fc"] = json.loads(loaded_paths["canal_vector"].read_text(encoding="utf-8", errors="replace"))
+            elif "canal_vector" in by_key:
+                emit_prog(4, 4, "Loading & orienting Canals downhill...")
+                c_item = self._plugin.stac_client.fetch_item(by_key["canal_vector"].latest_item().href)
+                if c_item.is_direct_loadable:
+                    p_c = self._plugin.stac_client.download_item_data(
+                        c_item, layer_key="canal_vector", scope=scope_id
+                    )
+                    out["canal_fc"] = json.loads(p_c.read_text(encoding="utf-8", errors="replace"))
+
+            return out
+
+        def _done(res_dict):
+            summary_lines: List[str] = []
+            dem_lyr = find_best_loaded_dem_layer()
+
+            if res_dict.get("drain") is not None:
+                d_item, p_d, d_ser = res_dict["drain"]
+                added = self._plugin.add_prepared_stac_layer(
+                    item=d_item,
+                    data_path=p_d,
+                    qml_path=None,
+                    layer_key="drainage_lines_vector",
+                    theme=d_ser.theme,
+                    group_label=f"{blk['block'].replace('_', ' ').title()} — Water Flow",
+                    scope_id=scope_id,
+                )
+                d_lyr = added.get("layer")
+            else:
+                d_lyr = find_best_loaded_drainage_layer()
+
+            if d_lyr is not None:
+                st = apply_drainage_flow_arrows_style(d_lyr)
+                self._plugin._reveal_layer_in_tree(d_lyr)
+                summary_lines.append(
+                    f"<li><b>Drainage Streams:</b> {html_lib.escape(d_lyr.name())} "
+                    f"({st['classes']}-tier Strahler directional arrows)</li>"
+                )
+
+            if res_dict.get("river_fc") and res_dict["river_fc"].get("features"):
+                _, r_info = build_oriented_channel_layer_qgis(
+                    f"Rivers — Animated Flow ({blk['block'].title()})",
+                    res_dict["river_fc"],
+                    kind="river",
+                    dem_layer=dem_lyr,
+                    reference_drainage_fc=res_dict.get("drain_fc"),
+                    scope_id=scope_id,
+                )
+                summary_lines.append(
+                    f"<li><b>Rivers (Royal Blue):</b> {r_info['total_segments']} segment(s) oriented downhill "
+                    f"({r_info['flipped_segments']} flipped via {html_lib.escape(str(r_info.get('method', 'DEM/stream')))})</li>"
+                )
+
+            if res_dict.get("canal_fc") and res_dict["canal_fc"].get("features"):
+                _, c_info = build_oriented_channel_layer_qgis(
+                    f"Canals — Animated Flow ({blk['block'].title()})",
+                    res_dict["canal_fc"],
+                    kind="canal",
+                    dem_layer=dem_lyr,
+                    reference_drainage_fc=res_dict.get("drain_fc"),
+                    scope_id=scope_id,
+                )
+                summary_lines.append(
+                    f"<li><b>Irrigation Canals (Violet):</b> {c_info['total_segments']} segment(s) oriented downhill "
+                    f"({c_info['flipped_segments']} flipped via {html_lib.escape(str(c_info.get('method', 'DEM/stream')))})</li>"
+                )
+
+            if not summary_lines:
+                self.status_label.setText(f"No Drainage, River, or Canal layers are published yet for {blk['block'].title()}.")
+                return
+
+            self.refresh_layer_dependent_combos()
+            self._refresh_layer_list_widget()
+            self.analysis_browser.setHtml(
+                f"<h3 style='margin:0 0 4px 0;color:#0f4c5c;'>Animated Streams, Rivers &amp; Canals — {html_lib.escape(blk['block'].title())}</h3>"
+                f"<ul style='margin:4px 0;padding-left:18px;font-size:11px;'>{''.join(summary_lines)}</ul>"
+                "<p style='font-size:11px;color:#334155;'>Click <b>▶ Play</b> in the animator above to watch water currents "
+                "and droplets glide smoothly downhill along every stream, river, and canal!</p>"
             )
-            return item, path, ser
+            self.status_label.setText(
+                f"Prepared {len(summary_lines)} animated channel layer(s) for {blk['block'].title()} — press ▶ Play."
+            )
+
+        self._run_async(
+            f"Loading & orienting Streams, Rivers & Canals for {blk['block'].title()}...",
+            _worker,
+            _done,
+            takes_progress=True,
+        )
+
+    def _on_run_mws_inflow_outflow(self):
+        """Show how water enters a clicked MWS (upstream inflows & gates), moves inside it, and exits downstream."""
+        blk = self._active_block or (self._last_inspect_result or {}).get("enclosing_block")
+        coord, seed = self._parse_trace_input()
+        if not seed and self._last_inspect_result and self._last_inspect_result.get("mws_uid"):
+            seed = str(self._last_inspect_result["mws_uid"])
+        if not seed and coord is None:
+            self.status_label.setText(
+                "Click anywhere in a Micro-Watershed with CoRE Stack Inspector (or type an MWS UID) first."
+            )
+            return
+        if not blk:
+            self.status_label.setText("Select a CoRE Stack block in the Layers tab first.")
+            return
+
+        scope_id = f"{blk['state']}/{blk['district']}/{blk['block']}"
+        wanted = (
+            "mws_connectivity_vector",
+            "drainage_lines_vector",
+            "river_vector",
+            "canal_vector",
+            "change_in_well_depth_vector",
+            "cropping_intensity_vector",
+            "drought_frequency_vector",
+            "water_balance_fortnightly_vector",
+        )
+        loaded_paths = self._collect_loaded_block_vector_paths(scope_id, wanted)
+
+        def _worker(emit_prog):
+            emit_prog(1, 5, f"Preparing MWS Inflow/Outflow layers for {blk['block'].title()}...")
+            _, series = self._plugin.stac_client.fetch_block_collection(
+                blk["collection_url"],
+                state=blk["state"],
+                district=blk["district"],
+                block=blk["block"],
+                api_collection_id=blk.get("api_collection_id", ""),
+                metadata_registry=self._plugin.metadata_registry,
+            )
+            by_key = {s.layer_key: s for s in series}
+
+            def _load_key(lk: str) -> Optional[Dict[str, Any]]:
+                if lk in loaded_paths:
+                    return json.loads(loaded_paths[lk].read_text(encoding="utf-8", errors="replace"))
+                if lk not in by_key:
+                    return None
+                it = self._plugin.stac_client.fetch_item(by_key[lk].latest_item().href)
+                if not it.is_direct_loadable or it.is_raster:
+                    return None
+                p = self._plugin.stac_client.download_item_data(it, layer_key=lk, scope=scope_id)
+                return json.loads(p.read_text(encoding="utf-8", errors="replace"))
+
+            emit_prog(2, 5, "Loading MWS polygon boundaries...")
+            poly_fc = None
+            for pkey in (
+                "change_in_well_depth_vector",
+                "cropping_intensity_vector",
+                "drought_frequency_vector",
+                "water_balance_fortnightly_vector",
+            ):
+                poly_fc = _load_key(pkey)
+                if poly_fc and poly_fc.get("features"):
+                    break
+            if not poly_fc:
+                raise ValueError(f"No MWS polygon layer found for {blk['block']}.")
+
+            resolved_seed = seed
+            if not resolved_seed and coord is not None:
+                c_lat, c_lon = coord
+                for pf in poly_fc.get("features") or []:
+                    geom = pf.get("geometry")
+                    if geom and point_in_geometry(c_lon, c_lat, geom):
+                        resolved_seed = extract_mws_uid(pf.get("properties") or {})
+                        if resolved_seed:
+                            break
+            if not resolved_seed:
+                raise ValueError("Clicked point does not fall inside any Micro-Watershed polygon in this block.")
+
+            emit_prog(3, 5, "Loading MWS watershed connectivity graph...")
+            conn_fc = _load_key("mws_connectivity_vector")
+
+            emit_prog(4, 5, "Loading Drainage Lines, Rivers & Canals...")
+            drain_fc = _load_key("drainage_lines_vector")
+            river_fc = _load_key("river_vector")
+            canal_fc = _load_key("canal_vector")
+            emit_prog(5, 5, f"Tracing inflow entry gates & outflow exits for MWS {resolved_seed}...")
+            return resolved_seed, poly_fc, conn_fc, drain_fc, river_fc, canal_fc
 
         def _done(res_tuple):
-            item, path, ser = res_tuple
-            out = self._plugin.add_prepared_stac_layer(
-                item=item,
-                data_path=path,
-                qml_path=None,
-                layer_key="drainage_lines_vector",
-                theme=ser.theme,
-                group_label=f"{blk['block'].replace('_', ' ').title()} — Water Flow",
-                scope_id=scope_id,
-            )
-            lyr = out.get("layer")
-            if lyr is not None:
-                st = apply_drainage_flow_arrows_style(lyr)
+            resolved_seed, poly_fc, conn_fc, drain_fc, river_fc, canal_fc = res_tuple
+            try:
+                info = run_mws_inflow_outflow_qgis(
+                    resolved_seed,
+                    poly_fc,
+                    connectivity_fc=conn_fc,
+                    drainage_fc=drain_fc,
+                    river_fc=river_fc,
+                    canal_fc=canal_fc,
+                    dem_layer=find_best_loaded_dem_layer(),
+                    scope_id=scope_id,
+                )
                 self.refresh_layer_dependent_combos()
                 self._refresh_layer_list_widget()
-                self.analysis_browser.setHtml(
-                    f"<h3 style='margin:0 0 4px 0;color:#0f4c5c;'>Stream Water Flow Arrows — {html_lib.escape(blk['block'].title())}</h3>"
-                    f"<p style='font-size:11px;'>Loaded <b>{html_lib.escape(lyr.name())}</b> styled with "
-                    f"{st['classes']}-tier Strahler directional arrowheads pointing downstream.</p>"
+                self.analysis_browser.setHtml(render_mws_inflow_outflow_html(info))
+                self.status_label.setText(
+                    f"MWS {resolved_seed}: {info['inflow_gate_count']} inflow gate(s), "
+                    f"{info['outflow_gate_count']} outflow exit(s), "
+                    f"{info['total_upstream_mws']} upstream & {info['total_downstream_mws']} downstream MWS."
                 )
-                self.status_label.setText(f"Loaded Drainage Lines with directional water-flow arrows for {blk['block'].title()}.")
+            except Exception as exc:
+                self.status_label.setText(f"MWS Inflow/Outflow error: {exc}")
 
-        self._run_async(f"Loading Drainage Lines with flow arrows for {blk['block'].title()}...", _worker, _done, takes_progress=True)
+        target_lbl = f"MWS {seed}" if seed else "clicked MWS"
+        self._run_async(
+            f"Analyzing {target_lbl} water inflows & outflows...", _worker, _done, takes_progress=True
+        )
+
+    def _on_load_animation_cycle(self):
+        """Prepare & start the selected animation cycle (Flow-Only, 14-Day Water Balance, or Seasonal Waterbodies)."""
+        anim = getattr(self._plugin, "anim_controller", None)
+        if anim is None:
+            return
+        mode = str(self.anim_mode_combo.currentData() or "flow_only")
+        if mode == "flow_only":
+            anim.clear_time_series()
+            self.anim_slider.blockSignals(True)
+            self.anim_slider.setRange(0, 0)
+            self.anim_slider.setValue(0)
+            self.anim_slider.setEnabled(False)
+            self.anim_slider.blockSignals(False)
+            self.anim_hud_label.setText("<b>Mode:</b> Flowing Streams, Rivers &amp; Canals — press <b>▶ Play</b>.")
+            self.status_label.setText("Animator set to continuous stream/river/canal flow mode.")
+            return
+
+        blk = self._active_block or (self._last_inspect_result or {}).get("enclosing_block")
+        if not blk:
+            self.status_label.setText("Select a CoRE Stack block in the Layers tab first to load a time-series cycle.")
+            return
+
+        scope_id = f"{blk['state']}/{blk['district']}/{blk['block']}"
+        is_wb = mode.startswith("wb:")
+        metric = mode.split(":", 1)[1] if is_wb else "seasonal"
+        target_key = "water_balance_fortnightly_vector" if is_wb else "surface_water_bodies_vector"
+        loaded_paths = self._collect_loaded_block_vector_paths(scope_id, (target_key,))
+
+        def _worker(emit_prog):
+            emit_prog(1, 2, f"Fetching {target_key.replace('_', ' ')} for {blk['block'].title()}...")
+            if target_key in loaded_paths:
+                p = loaded_paths[target_key]
+                return json.loads(p.read_text(encoding="utf-8", errors="replace"))
+            _, series = self._plugin.stac_client.fetch_block_collection(
+                blk["collection_url"],
+                state=blk["state"],
+                district=blk["district"],
+                block=blk["block"],
+                api_collection_id=blk.get("api_collection_id", ""),
+                metadata_registry=self._plugin.metadata_registry,
+            )
+            ser = next((s for s in series if s.layer_key == target_key), None)
+            if ser is None:
+                raise ValueError(f"Layer '{target_key}' is not published yet for {blk['block']}.")
+            item = self._plugin.stac_client.fetch_item(ser.latest_item().href)
+            emit_prog(2, 2, f"Caching & indexing {ser.display_name}...")
+            p = self._plugin.stac_client.download_item_data(item, layer_key=target_key, scope=scope_id)
+            return json.loads(p.read_text(encoding="utf-8", errors="replace"))
+
+        def _done(fc):
+            try:
+                if is_wb:
+                    built = build_fortnightly_wb_animation_layer_qgis(
+                        fc, metric=metric, max_steps=52, scope_id=scope_id
+                    )
+                else:
+                    built = build_waterbodies_seasonal_animation_layer_qgis(
+                        fc, scope_id=scope_id
+                    )
+                steps = built["steps"]
+                lyr = built["layer"]
+                anim.configure_time_series(
+                    mode=mode,
+                    layer_id=lyr.id(),
+                    steps=steps,
+                    renderer_builder=built["renderer_builder"],
+                )
+                self.anim_slider.blockSignals(True)
+                self.anim_slider.setRange(0, max(0, len(steps) - 1))
+                self.anim_slider.setValue(0)
+                self.anim_slider.setEnabled(len(steps) > 1)
+                self.anim_slider.blockSignals(False)
+                self._on_animation_frame_updated(0, steps[0])
+                anim.start()
+                self.anim_play_btn.setText("⏸ Pause")
+                self.refresh_layer_dependent_combos()
+                self._refresh_layer_list_widget()
+                title = (
+                    f"14-Day Water Balance Animator — {metric}"
+                    if is_wb
+                    else "Surface Waterbodies Fill & Dry Cycle (Kharif → Rabi → Zaid)"
+                )
+                self.analysis_browser.setHtml(
+                    f"<h3 style='margin:0 0 4px 0;color:#0f4c5c;'>{html_lib.escape(title)}</h3>"
+                    f"<p style='font-size:11px;'>Loaded <b>{built['feature_count']:,}</b> features across "
+                    f"<b>{len(steps)}</b> time steps for <b>{html_lib.escape(blk['block'].title())}</b>.<br/>"
+                    "Use the slider, <b>◀/▶</b> step buttons, and speed dropdown above to scrub through "
+                    + (
+                        "14-day monsoon runoff pulses, rainfall surges, and groundwater recharge/draft cycles "
+                        "(stream flow animation speed pulses faster during peak monsoon runoff!)."
+                        if is_wb
+                        else "Kharif monsoon filling (deep navy/cobalt), Rabi winter retention, and Zaid summer drying (amber/parched beds)."
+                    )
+                    + "</p>"
+                )
+                self.status_label.setText(f"Animating {len(steps)} time steps for {blk['block'].title()}.")
+            except Exception as exc:
+                self.status_label.setText(f"Animation cycle error: {exc}")
+
+        self._run_async(f"Loading animation cycle for {blk['block'].title()}...", _worker, _done, takes_progress=True)
+
+    def _on_toggle_animation_play(self):
+        anim = getattr(self._plugin, "anim_controller", None)
+        if anim is None:
+            return
+        playing = anim.toggle()
+        self.anim_play_btn.setText("⏸ Pause" if playing else "▶ Play")
+        if playing and anim.frame_count == 0:
+            self.anim_hud_label.setText(
+                "<b>▶ Live Water Flow Running</b> — moving droplets &amp; arrows along visible streams, rivers, canals &amp; flow traces."
+            )
+            self.status_label.setText("Live water flow animation started.")
+        elif not playing:
+            self.status_label.setText("Water flow animation paused.")
+
+    def _on_step_animation(self, delta: int):
+        anim = getattr(self._plugin, "anim_controller", None)
+        if anim is None:
+            return
+        anim.pause()
+        self.anim_play_btn.setText("▶ Play")
+        anim.step_frame(delta)
+
+    def _on_animation_slider_moved(self, val: int):
+        anim = getattr(self._plugin, "anim_controller", None)
+        if anim is None or anim.frame_count == 0:
+            return
+        anim.set_frame(int(val))
+
+    def _on_animation_speed_changed(self):
+        anim = getattr(self._plugin, "anim_controller", None)
+        if anim is None:
+            return
+        mult = float(self.anim_speed_combo.currentData() or 1.0)
+        anim.set_speed(mult)
+
+    def _on_animation_frame_updated(self, idx: int, meta: Dict[str, Any]):
+        anim = getattr(self._plugin, "anim_controller", None)
+        total = anim.frame_count if anim is not None else 1
+        self.anim_slider.blockSignals(True)
+        self.anim_slider.setValue(idx)
+        self.anim_slider.blockSignals(False)
+        lbl = html_lib.escape(str(meta.get("label") or f"Step {idx + 1}"))
+        if "wet_count" in meta:
+            detail = (
+                f"Brimming (&ge;55%): <b>{meta.get('brimming_count', 0)}</b> · "
+                f"Wet (&ge;5%): <b>{meta.get('wet_count', 0)}</b> · "
+                f"Dry (&lt;5%): <b>{meta.get('dry_count', 0)}</b>"
+            )
+        else:
+            detail = (
+                f"Mean: <b>{meta.get('mean_value', 0.0)} mm</b> · "
+                f"Rain: <b>{meta.get('mean_rain_mm', 0.0)} mm</b> · "
+                f"Runoff: <b>{meta.get('mean_runoff_mm', 0.0)} mm</b>"
+            )
+        self.anim_hud_label.setText(f"<b>[{idx + 1}/{total}] {lbl}</b><br/>{detail}")
 
     def _on_trace_water_flow(self):
         """Drop a raindrop & trace overland DEM + stream channel flow + upstream tributaries at any point."""
